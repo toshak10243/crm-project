@@ -239,7 +239,7 @@ const SuperAdminSettings = () => {
   // Change Password
   const passwordMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.post('/auth/change-password', passwordForm);
+      const res = await api.post('/super-admin/auth/change-password', passwordForm);
       return res.data;
     },
     onSuccess: () => {

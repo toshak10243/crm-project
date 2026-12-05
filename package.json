@@ -1,0 +1,14 @@
+{
+  "name": "crm-workspace",
+  "private": true,
+  "engines": { "node": ">=24.9.0" },
+  "scripts": {
+    "dev": "node scripts/dev.cjs",
+    "setup:local": "node scripts/setup-local-config.cjs",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "test": "npm --prefix backend test -- --runInBand",
+    "test:integration": "npm --prefix backend run build && node scripts/validate-database.cjs && node scripts/smoke-api.cjs",
+    "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
+    "migrate:local": "npm --prefix backend run build && node scripts/prepare-local-databases.cjs"
+  }
+}

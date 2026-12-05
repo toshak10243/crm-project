@@ -17,6 +17,7 @@ import { JwtGuard } from '../../common/guards/jwt.guard';
 import { CurrentDb } from '../../common/decorators/current-db.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Pool } from 'pg';
+import { isOwner, scopeLeadFilters } from '../../common/security/access-policy';
 
 @Controller('leads')
 @UseGuards(JwtGuard)
@@ -27,6 +28,7 @@ export class LeadsController {
   @Get('check-duplicate')
   async checkDuplicate(
     @CurrentDb() dbPool: Pool,
+    @CurrentUser() user: any,
     @Query('phone') phone: string,
     @Query('excludeLeadId') excludeLeadId?: string,
   ) {
@@ -36,14 +38,15 @@ export class LeadsController {
     const match = await this.leadsService.checkDuplicateLead(dbPool, phone.trim(), excludeLeadId);
     return {
       duplicate: !!match,
-      lead: match || null,
+      lead: match && (isOwner(user) || match.assigned_to === user.id) ? match : null,
     };
   }
 
   // GET /api/leads/options - Fetch dropdown masters for lead form & filters
   @Get('options')
-  async getOptions(@CurrentDb() dbPool: Pool) {
+  async getOptions(@CurrentDb() dbPool: Pool, @CurrentUser() user: any) {
     const options = await this.leadsService.getFormOptions(dbPool);
+    if (!isOwner(user)) options.counselors = options.counselors.filter(person => person.id === user.id);
     return {
       data: options,
       message: 'Lead form options fetched successfully',
@@ -55,8 +58,9 @@ export class LeadsController {
   async getDashboardMetrics(
     @CurrentDb() dbPool: Pool,
     @Query() query: any,
+    @CurrentUser() user: any,
   ) {
-    const data = await this.leadsService.getDashboardMetrics(dbPool, query);
+    const data = await this.leadsService.getDashboardMetrics(dbPool, scopeLeadFilters(user, query), isOwner(user) ? undefined : user.id);
     return {
       data,
       message: 'Dashboard metrics fetched successfully',
@@ -65,8 +69,8 @@ export class LeadsController {
 
   // GET /api/leads - Query paginated leads with all filters
   @Get()
-  async getLeads(@CurrentDb() dbPool: Pool, @Query() query: any) {
-    const result = await this.leadsService.getLeads(dbPool, query);
+  async getLeads(@CurrentDb() dbPool: Pool, @Query() query: any, @CurrentUser() user: any) {
+    const result = await this.leadsService.getLeads(dbPool, scopeLeadFilters(user, query));
     return {
       data: result,
       message: 'Leads fetched successfully',
@@ -81,6 +85,7 @@ export class LeadsController {
     @CurrentUser() user: any,
     @Body() dto: CreateLeadDto,
   ) {
+    if (!isOwner(user)) { dto.assigned_to = user.id; dto.branch_id = user.branchId; }
     const lead = await this.leadsService.createLead(dbPool, dto, user.id);
     return {
       data: lead,
@@ -111,6 +116,7 @@ export class LeadsController {
     @Param('id') leadId: string,
     @Body('remark') remark: string,
   ) {
+    await this.leadsService.assertLeadAccess(dbPool, leadId, user);
     const data = await this.leadsService.addRemark(dbPool, leadId, remark, user);
     return {
       data,
@@ -123,7 +129,9 @@ export class LeadsController {
   async getLeadRemarks(
     @CurrentDb() dbPool: Pool,
     @Param('id') leadId: string,
+    @CurrentUser() user: any,
   ) {
+    await this.leadsService.assertLeadAccess(dbPool, leadId, user);
     const data = await this.leadsService.getLeadRemarks(dbPool, leadId);
     return {
       data,
@@ -133,7 +141,8 @@ export class LeadsController {
 
   // GET /api/leads/:id - Get single lead details for View Lead page
   @Get(':id')
-  async getLeadById(@CurrentDb() dbPool: Pool, @Param('id') id: string) {
+  async getLeadById(@CurrentDb() dbPool: Pool, @Param('id') id: string, @CurrentUser() user: any) {
+    await this.leadsService.assertLeadAccess(dbPool, id, user);
     const lead = await this.leadsService.getLeadById(dbPool, id);
     return {
       data: lead,
@@ -164,6 +173,8 @@ export class LeadsController {
     @Param('id') id: string,
     @Body() body: any,
   ) {
+    await this.leadsService.assertLeadAccess(dbPool, id, user);
+    if (!isOwner(user)) { delete body.assigned_to; delete body.branch_id; }
     const lead = await this.leadsService.updateLead(dbPool, id, body, user);
     return {
       data: lead,

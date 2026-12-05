@@ -1,3 +1,4 @@
+require('dotenv').config();
 const bcrypt = require('bcrypt');
 const { Client } = require('pg');
 
@@ -6,7 +7,7 @@ async function seed() {
   const hash2 = await bcrypt.hash('Demo@12345', 10);
   for (const db of ['crm_tenant_apex', 'crm_client_sharma_traders']) {
     try {
-      const client = new Client({ connectionString: 'postgresql://postgres:Root%40123@localhost:5432/' + db });
+      const client = new Client({ host:process.env.MASTER_DB_HOST || 'localhost',port:Number(process.env.MASTER_DB_PORT || 5432),user:process.env.MASTER_DB_USER,password:process.env.MASTER_DB_PASSWORD,database:db });
       await client.connect();
 
       await client.query(`

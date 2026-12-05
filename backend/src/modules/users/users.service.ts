@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
     // Admin ki team management -- users create, update, delete, password reset
 // Sirf Admin aur Manager access kar sakte hain
 
@@ -220,6 +221,9 @@ export class UsersService {
         );
       }
 
+      if (!['admin', 'extra_admin'].includes(currentUserRole) && (dto.role || dto.password || dto.isActive !== undefined)) {
+        throw new ForbiddenException('Only administrators can change account access');
+      }
       // Dynamic update query banao
       const updates: string[] = [];
       const params: any[] = [];
@@ -284,6 +288,7 @@ export class UsersService {
       }
 
       updates.push(`updated_at = NOW()`);
+      if (dto.password || dto.role || dto.isActive !== undefined) updates.push(`session_version = session_version + 1`);
       params.push(userId);
 
       const result = await pool.query(
@@ -391,7 +396,7 @@ export class UsersService {
 
       await pool.query(
         `UPDATE users 
-         SET password_hash = $1, must_change_password = true, updated_at = NOW()
+         SET password_hash = $1, must_change_password = true, session_version=session_version+1, updated_at = NOW()
          WHERE id = $2`,
         [passwordHash, userId],
       );
@@ -446,7 +451,7 @@ export class UsersService {
       'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#$!';
     let password = '';
     for (let i = 0; i < 12; i++) {
-      password += chars.charAt(Math.floor(Math.random() * chars.length));
+      password += chars.charAt(crypto.randomInt(chars.length));
     }
     return password;
   }

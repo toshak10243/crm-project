@@ -20,12 +20,8 @@ export class InvoiceService {
   // Invoice number generate karo -- INV-2026-0001 format
   private async generateInvoiceNumber(pool: any): Promise<string> {
     const year = new Date().getFullYear();
-    const result = await pool.query(
-      `SELECT COUNT(*) FROM invoices WHERE EXTRACT(YEAR FROM created_at) = $1`,
-      [year],
-    );
-    const count = parseInt(result.rows[0].count, 10) + 1;
-    return `INV-${year}-${String(count).padStart(4, '0')}`;
+    const result = await pool.query(`INSERT INTO document_counters(kind,year,next_number) VALUES('invoice',$1,1) ON CONFLICT(kind,year) DO UPDATE SET next_number=document_counters.next_number+1 RETURNING next_number`,[year]);
+    return `INV-${year}-${String(result.rows[0].next_number).padStart(5,'0')}`;
   }
 
   // Plan label get karo
@@ -49,7 +45,7 @@ export class InvoiceService {
         const mimeType = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/png';
         return `data:${mimeType};base64,${logoBuffer.toString('base64')}`;
       }
-    } catch (e) {
+    } catch {
       // Logo nahi mila -- fallback text use hoga
     }
     return '';
@@ -413,7 +409,7 @@ export class InvoiceService {
           );
           success = true;
           break;
-        } catch (e) {
+        } catch {
           continue;
         }
       }

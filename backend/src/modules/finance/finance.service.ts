@@ -1,3 +1,4 @@
+import { amount, calculateDocument, roundMoney } from './money';
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { Pool } from 'pg';
 import * as crypto from 'crypto';
@@ -24,112 +25,52 @@ export class FinanceService {
   ) {}
 
   // Ensure tables and columns exist in tenant DB
-  async ensureTables(pool: Pool) {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS quotations (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        quote_number VARCHAR(50),
-        lead_id UUID REFERENCES leads(id) ON DELETE SET NULL,
-        client_id UUID REFERENCES clients(id) ON DELETE SET NULL,
-        title VARCHAR(500),
-        status VARCHAR(50) DEFAULT 'draft',
-        items JSONB NOT NULL DEFAULT '[]',
-        subtotal DECIMAL(15,2) DEFAULT 0,
-        tax_amount DECIMAL(15,2) DEFAULT 0,
-        discount_type VARCHAR(20) DEFAULT 'fixed',
-        discount_value DECIMAL(15,2) DEFAULT 0,
-        discount_amount DECIMAL(15,2) DEFAULT 0,
-        total_amount DECIMAL(15,2) DEFAULT 0,
-        currency VARCHAR(10) DEFAULT 'INR',
-        valid_until DATE,
-        terms TEXT,
-        notes TEXT,
-        pdf_url VARCHAR(500),
-        sent_at TIMESTAMPTZ,
-        accepted_at TIMESTAMPTZ,
-        rejected_at TIMESTAMPTZ,
-        is_deleted BOOLEAN DEFAULT false,
-        created_by UUID REFERENCES users(id) ON DELETE SET NULL,
-        created_at TIMESTAMPTZ DEFAULT NOW(),
-        updated_at TIMESTAMPTZ DEFAULT NOW()
-      );
-    `);
 
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS public_token VARCHAR(100) UNIQUE DEFAULT encode(gen_random_bytes(16), 'hex')`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS client_name VARCHAR(255)`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS client_email VARCHAR(255)`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS client_phone VARCHAR(50)`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS client_address TEXT`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS accepted_by_name VARCHAR(255)`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS accepted_notes TEXT`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS rejection_reason TEXT`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS viewed_at TIMESTAMPTZ`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS sections JSONB DEFAULT '[]'`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS place_of_supply VARCHAR(100) DEFAULT 'Rajasthan'`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS client_gstin VARCHAR(50)`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS prepared_by VARCHAR(255) DEFAULT 'DigiInk Solutions'`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS gst_type VARCHAR(50) DEFAULT 'cgst_sgst'`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS gst_rate DECIMAL(5,2) DEFAULT 18`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS payment_due_date VARCHAR(100)`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS payment_method VARCHAR(100)`);
-    await pool.query(`ALTER TABLE quotations ADD COLUMN IF NOT EXISTS quotation_date DATE DEFAULT CURRENT_DATE`);
-
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS invoices (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        invoice_number VARCHAR(50),
-        client_id UUID REFERENCES clients(id) ON DELETE SET NULL,
-        deal_id UUID REFERENCES deals(id) ON DELETE SET NULL,
-        quotation_id UUID REFERENCES quotations(id) ON DELETE SET NULL,
-        items JSONB NOT NULL DEFAULT '[]',
-        subtotal DECIMAL(15,2) DEFAULT 0,
-        tax_amount DECIMAL(15,2) DEFAULT 0,
-        discount_amount DECIMAL(15,2) DEFAULT 0,
-        total_amount DECIMAL(15,2) DEFAULT 0,
-        paid_amount DECIMAL(15,2) DEFAULT 0,
-        due_amount DECIMAL(15,2) DEFAULT 0,
-        status VARCHAR(50) DEFAULT 'unpaid',
-        due_date DATE,
-        paid_at TIMESTAMPTZ,
-        notes TEXT,
-        is_deleted BOOLEAN DEFAULT false,
-        created_by UUID REFERENCES users(id) ON DELETE SET NULL,
-        created_at TIMESTAMPTZ DEFAULT NOW(),
-        updated_at TIMESTAMPTZ DEFAULT NOW()
-      );
-    `);
-
-    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS public_token VARCHAR(100) UNIQUE DEFAULT encode(gen_random_bytes(16), 'hex')`);
-    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS lead_id UUID REFERENCES leads(id) ON DELETE SET NULL`);
-    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS title VARCHAR(500)`);
-    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS client_name VARCHAR(255)`);
-    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS client_email VARCHAR(255)`);
-    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS client_phone VARCHAR(50)`);
-    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS client_address TEXT`);
-    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50)`);
-    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS transaction_id VARCHAR(100)`);
-  }
-
-  // Generate Quotation Number: DIGI-Q-YYYY-XXXX
-  private async generateQuoteNumber(pool: Pool): Promise<string> {
+  private async nextNumber(pool: Pool, kind: string) {
     const year = new Date().getFullYear();
-    const res = await pool.query(
-      `SELECT COUNT(*)::int AS count FROM quotations WHERE EXTRACT(YEAR FROM created_at) = $1`,
-      [year]
-    );
-    const num = (res.rows[0]?.count || 0) + 1;
-    return `DIGI-Q-${year}-${String(num).padStart(4, '0')}`;
+    const result = await pool.query(`INSERT INTO document_counters(kind,year,next_number) VALUES($1,$2,1)
+      ON CONFLICT(kind,year) DO UPDATE SET next_number=document_counters.next_number+1 RETURNING next_number`, [kind, year]);
+    return `${kind === 'invoice' ? 'INV' : 'QUO'}-${year}-${String(result.rows[0].next_number).padStart(5,'0')}`;
   }
-
-  // Generate Invoice Number: INV-YYYY-XXXX
-  private async generateInvoiceNumber(pool: Pool): Promise<string> {
-    const year = new Date().getFullYear();
-    const res = await pool.query(
-      `SELECT COUNT(*)::int AS count FROM invoices WHERE EXTRACT(YEAR FROM created_at) = $1`,
-      [year]
-    );
-    const num = (res.rows[0]?.count || 0) + 1;
-    return `INV-${year}-${String(num).padStart(4, '0')}`;
+  private generateQuoteNumber(pool: Pool) { return this.nextNumber(pool, 'quotation'); }
+  private generateInvoiceNumber(pool: Pool) { return this.nextNumber(pool, 'invoice'); }
+  private async seller(pool: Pool) {
+    const result = await pool.query("SELECT value FROM settings WHERE key='about_company'");
+    const company = result.rows[0]?.value;
+    if (!company?.companyName || !company?.addressLine1 || !company?.email) throw new BadRequestException('Complete company name, address and email in Settings before issuing documents');
+    if (company.gstin && !/^[0-9]{2}[A-Z0-9]{13}$/.test(company.gstin)) throw new BadRequestException('Check your company GSTIN in Settings');
+    return company;
+  }
+  private validateTaxDetails(data: {client_gstin?:string}, seller: {gstin?:string}, taxAmount:number) {
+    if (data.client_gstin && !/^[0-9]{2}[A-Z0-9]{13}$/.test(data.client_gstin)) throw new BadRequestException('Client GSTIN must contain 15 uppercase letters and digits');
+    if (taxAmount>0 && !seller.gstin) throw new BadRequestException('Add your company GSTIN in Settings, or select No GST before issuing this document');
+  }
+  private async transaction<T>(pool: Pool, work: (connection: Pool) => Promise<T>): Promise<T> {
+    const client = await pool.connect();
+    try { await client.query('BEGIN'); const result = await work(client as unknown as Pool); await client.query('COMMIT'); return result; }
+    catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
+  }
+  private async publicToken(pool: Pool, kind: string) {
+    const database = (await pool.query('SELECT current_database() AS name')).rows[0].name;
+    const body = `${kind}.${Buffer.from(database).toString('base64url')}.${crypto.randomBytes(18).toString('hex')}`;
+    const signature = crypto.createHmac('sha256', process.env.JWT_ACCESS_SECRET || 'access-secret-change-in-production').update(body).digest('hex');
+    return `${body}.${signature}`;
+  }
+  private async publicCompanies(token: string) {
+    const master = this.dbManagerService.getMasterPool();
+    if (token.includes('.')) {
+      const parts = token.split('.');
+      if (parts.length !== 4) throw new NotFoundException('Invalid link');
+      const body = parts.slice(0,3).join('.');
+      const expected = crypto.createHmac('sha256', process.env.JWT_ACCESS_SECRET || 'access-secret-change-in-production').update(body).digest('hex');
+      const supplied = Buffer.from(parts[3]); const expectedBuffer = Buffer.from(expected);
+      if (supplied.length !== expectedBuffer.length || !crypto.timingSafeEqual(supplied, expectedBuffer)) throw new NotFoundException('Invalid link');
+      const db = Buffer.from(parts[1], 'base64url').toString();
+      return master.query('SELECT db_name FROM companies WHERE db_name=$1 AND is_active=true', [db]);
+    }
+    if (!/^(qt_|inv_)?[a-f0-9]{32,36}$/.test(token)) throw new NotFoundException('Invalid link');
+    return master.query('SELECT db_name FROM companies WHERE is_active=true');
   }
 
   // ==========================================
@@ -147,7 +88,6 @@ export class FinanceService {
       limit?: number;
     }
   ) {
-    await this.ensureTables(pool);
     const { search, status, leadId, page = 1, limit = 20 } = query;
     const params: any[] = [];
     let idx = 1;
@@ -181,7 +121,7 @@ export class FinanceService {
 
     const offset = (page - 1) * limit;
     const dataRes = await pool.query(
-      `SELECT 
+      `SELECT
         q.*,
         l.name AS lead_name,
         l.phone AS lead_phone,
@@ -200,7 +140,7 @@ export class FinanceService {
 
     // Calculate Summary Metrics
     const metricsRes = await pool.query(`
-      SELECT 
+      SELECT
         COUNT(*)::int AS total_quotes,
         COALESCE(SUM(total_amount), 0)::numeric AS total_value,
         COUNT(*) FILTER (WHERE status = 'accepted')::int AS accepted_count,
@@ -222,9 +162,8 @@ export class FinanceService {
 
   // 2. Get Single Quotation by ID
   async getQuotationById(pool: Pool, id: string) {
-    await this.ensureTables(pool);
     const res = await pool.query(
-      `SELECT 
+      `SELECT
         q.*,
         l.name AS lead_name,
         l.phone AS lead_phone,
@@ -244,7 +183,9 @@ export class FinanceService {
   }
 
   // 3. Create Quotation
-  async createQuotation(
+  async createQuotation(pool: Pool, userId: string, data: any) { return this.transaction(pool, connection => this.createQuotationInTransaction(connection, userId, data)); }
+
+  private async createQuotationInTransaction(
     pool: Pool,
     userId: string,
     data: {
@@ -273,49 +214,29 @@ export class FinanceService {
       status?: string;
     }
   ) {
-    await this.ensureTables(pool);
     if (!data.client_name || !data.client_name.trim()) {
       throw new BadRequestException('Client Name is required');
     }
 
-    const items = data.items || [];
-    let subtotal = 0;
-    let taxAmount = 0;
-    const gstRate = data.gst_rate !== undefined ? Number(data.gst_rate) : 18;
     const gstType = data.gst_type || 'cgst_sgst';
-
-    for (const item of items) {
-      const lineSub = (Number(item.qty) || 1) * (Number(item.rate) || 0);
-      const itemTaxPct = gstType === 'none' ? 0 : (item.tax_pct !== undefined ? Number(item.tax_pct) : gstRate);
-      const lineTax = (lineSub * itemTaxPct) / 100;
-      subtotal += lineSub;
-      taxAmount += lineTax;
-      item.amount = Math.round((lineSub + lineTax) * 100) / 100;
-      item.tax_pct = itemTaxPct;
-    }
-
-    const discountVal = Number(data.discount_value) || 0;
-    let discountAmount = 0;
-    if (data.discount_type === 'percentage') {
-      discountAmount = (subtotal * discountVal) / 100;
-    } else {
-      discountAmount = discountVal;
-    }
-
-    const totalAmount = Math.max(0, subtotal + taxAmount - discountAmount);
+    const gstRate = data.gst_rate ?? 18;
+    const { items, subtotal, taxAmount, discountAmount, totalAmount } = calculateDocument(data.items, data.discount_type || 'fixed', data.discount_value ?? 0, gstType, gstRate);
+    const seller = await this.seller(pool);
+    this.validateTaxDetails(data,seller,taxAmount);
+    const discountVal = Number(data.discount_value || 0);
     const quoteNumber = data.quote_number?.trim() || (await this.generateQuoteNumber(pool));
-    const publicToken = `qt_${crypto.randomBytes(18).toString('hex')}`;
+    const publicToken = await this.publicToken(pool, 'qt');
     const sections = data.sections || [];
     const placeOfSupply = data.place_of_supply || 'Rajasthan';
     const clientGstin = data.client_gstin || null;
-    const preparedBy = data.prepared_by || 'DigiInk Solutions';
+    const preparedBy = data.prepared_by || seller.companyName;
     const paymentDueDate = data.payment_due_date || null;
     const paymentMethod = data.payment_method || null;
     const quotationDate = data.quotation_date || new Date().toISOString().split('T')[0];
     const title = data.title?.trim() || 'Project Proposal & Quotation';
 
     const res = await pool.query(
-      `INSERT INTO quotations 
+      `INSERT INTO quotations
         (quote_number, public_token, lead_id, title, client_name, client_email, client_phone, client_address,
          status, items, subtotal, tax_amount, discount_type, discount_value, discount_amount, total_amount,
          valid_until, terms, notes, created_by, sent_at,
@@ -356,45 +277,20 @@ export class FinanceService {
       ]
     );
 
-    return res.rows[0];
+    await pool.query('UPDATE quotations SET seller_snapshot=$1 WHERE id=$2', [JSON.stringify(seller), res.rows[0].id]);
+    return { ...res.rows[0], seller_snapshot: seller };
   }
 
   // 4. Update Quotation
   async updateQuotation(pool: Pool, id: string, data: Partial<any>) {
-    await this.ensureTables(pool);
     const existing = await this.getQuotationById(pool, id);
 
-    let items = data.items !== undefined ? data.items : existing.items;
-    let subtotal = Number(existing.subtotal);
-    let taxAmount = Number(existing.tax_amount);
+    if (['accepted','converted'].includes(existing.status)) throw new BadRequestException('Accepted or converted quotations cannot be edited');
     const gstType = data.gst_type || existing.gst_type || 'cgst_sgst';
-    const gstRate = data.gst_rate !== undefined ? Number(data.gst_rate) : (existing.gst_rate ? Number(existing.gst_rate) : 18);
-
-    if (data.items) {
-      subtotal = 0;
-      taxAmount = 0;
-      for (const item of items) {
-        const lineSub = (Number(item.qty) || 1) * (Number(item.rate) || 0);
-        const itemTaxPct = gstType === 'none' ? 0 : (item.tax_pct !== undefined ? Number(item.tax_pct) : gstRate);
-        const lineTax = (lineSub * itemTaxPct) / 100;
-        subtotal += lineSub;
-        taxAmount += lineTax;
-        item.amount = Math.round((lineSub + lineTax) * 100) / 100;
-        item.tax_pct = itemTaxPct;
-      }
-    }
-
+    const gstRate = data.gst_rate ?? existing.gst_rate ?? 18;
     const discType = data.discount_type || existing.discount_type || 'fixed';
-    const discVal = data.discount_value !== undefined ? Number(data.discount_value) : Number(existing.discount_value);
-    let discountAmount = 0;
-    if (discType === 'percentage') {
-      discountAmount = (subtotal * discVal) / 100;
-    } else {
-      discountAmount = discVal;
-    }
-
-    const totalAmount = Math.max(0, subtotal + taxAmount - discountAmount);
-
+    const discVal = data.discount_value ?? existing.discount_value ?? 0;
+    const { items, subtotal, taxAmount, discountAmount, totalAmount } = calculateDocument(data.items ?? existing.items, discType, discVal, gstType, gstRate);
     const res = await pool.query(
       `UPDATE quotations SET
         title = COALESCE($1, title),
@@ -460,8 +356,8 @@ export class FinanceService {
 
   // 5. Delete Quotation
   async deleteQuotation(pool: Pool, id: string) {
-    await this.ensureTables(pool);
-    await pool.query(`UPDATE quotations SET is_deleted = true, updated_at = NOW() WHERE id = $1`, [id]);
+    const result=await pool.query(`UPDATE quotations SET is_deleted = true, updated_at = NOW() WHERE id = $1 AND is_deleted=false AND status NOT IN ('accepted','converted') RETURNING id`, [id]);
+    if (!result.rowCount) throw new BadRequestException('Accepted or converted quotations cannot be deleted');
     return { success: true, message: 'Quotation deleted successfully' };
   }
 
@@ -469,16 +365,14 @@ export class FinanceService {
   async getPublicQuotation(token: string) {
     if (!token) throw new BadRequestException('Token required');
 
-    const masterPool = this.dbManagerService.getMasterPool();
-    const compRes = await masterPool.query(`SELECT db_name FROM companies WHERE is_active = true`);
+    const compRes = await this.publicCompanies(token);
 
     for (const comp of compRes.rows) {
       try {
         const pool = this.tenantPoolService.getPool(comp.db_name);
-        await this.ensureTables(pool);
 
         const res = await pool.query(
-          `SELECT 
+          `SELECT
             q.*,
             l.name AS lead_name,
             l.phone AS lead_phone,
@@ -501,21 +395,11 @@ export class FinanceService {
           const settingsRes = await pool.query(
             `SELECT value FROM settings WHERE key = 'about_company' LIMIT 1`
           );
-          const company = settingsRes.rows[0]?.value || {
-            companyName: 'DigiInk Solutions',
-            brandName: 'DigiInk CRM',
-            email: 'support@digiinksolutions.com',
-            phone: '+91 9024154995',
-            website: 'https://www.digiinksolutions.com',
-            gstin: '08AGHPP4568R1ZD',
-            addressLine1: '318 3rd and 4th, Metro Station New Aatish Market',
-            addressLine2: 'Devi Nagar, Mansarovar, Jaipur, Rajasthan 302020',
-          };
+          const company = res.rows[0].seller_snapshot || settingsRes.rows[0]?.value || {};
 
           return {
             quotation: res.rows[0],
             company,
-            dbName: comp.db_name,
           };
         }
       } catch {
@@ -533,22 +417,20 @@ export class FinanceService {
       throw new BadRequestException('Please enter your name to confirm acceptance');
     }
 
-    const masterPool = this.dbManagerService.getMasterPool();
-    const compRes = await masterPool.query(`SELECT db_name FROM companies WHERE is_active = true`);
+    const compRes = await this.publicCompanies(token);
 
     for (const comp of compRes.rows) {
       try {
         const pool = this.tenantPoolService.getPool(comp.db_name);
-        await this.ensureTables(pool);
 
         const res = await pool.query(
-          `UPDATE quotations 
+          `UPDATE quotations
            SET status = 'accepted',
                accepted_at = NOW(),
                accepted_by_name = $1,
                accepted_notes = $2,
                updated_at = NOW()
-           WHERE public_token = $3 AND is_deleted = false
+           WHERE public_token = $3 AND is_deleted = false AND status IN ('draft','sent') AND (valid_until IS NULL OR valid_until >= CURRENT_DATE)
            RETURNING *`,
           [body.client_name.trim(), body.remarks || null, token]
         );
@@ -573,21 +455,19 @@ export class FinanceService {
   async publicRejectQuotation(token: string, reason?: string) {
     if (!token) throw new BadRequestException('Token required');
 
-    const masterPool = this.dbManagerService.getMasterPool();
-    const compRes = await masterPool.query(`SELECT db_name FROM companies WHERE is_active = true`);
+    const compRes = await this.publicCompanies(token);
 
     for (const comp of compRes.rows) {
       try {
         const pool = this.tenantPoolService.getPool(comp.db_name);
-        await this.ensureTables(pool);
 
         const res = await pool.query(
-          `UPDATE quotations 
+          `UPDATE quotations
            SET status = 'rejected',
                rejected_at = NOW(),
                rejection_reason = $1,
                updated_at = NOW()
-           WHERE public_token = $2 AND is_deleted = false
+           WHERE public_token = $2 AND is_deleted = false AND status IN ('draft','sent') AND (valid_until IS NULL OR valid_until >= CURRENT_DATE)
            RETURNING *`,
           [reason || 'Client opted not to proceed', token]
         );
@@ -608,9 +488,12 @@ export class FinanceService {
   }
 
   // 9. Convert Quotation to Invoice
-  async convertQuotationToInvoice(pool: Pool, userId: string, quotationId: string) {
-    await this.ensureTables(pool);
+  async convertQuotationToInvoice(pool: Pool, userId: string, quotationId: string) { return this.transaction(pool, connection => this.convertQuotationToInvoiceInTransaction(connection, userId, quotationId)); }
+
+  private async convertQuotationToInvoiceInTransaction(pool: Pool, userId: string, quotationId: string) {
+    await pool.query('SELECT id FROM quotations WHERE id=$1 FOR UPDATE', [quotationId]);
     const quote = await this.getQuotationById(pool, quotationId);
+    if (!['accepted','sent'].includes(quote.status)) throw new BadRequestException('Only sent or accepted quotations can be converted');
 
     // Check if already converted
     const existingInv = await pool.query(
@@ -625,12 +508,12 @@ export class FinanceService {
     }
 
     const invoiceNumber = await this.generateInvoiceNumber(pool);
-    const publicToken = `inv_${crypto.randomBytes(18).toString('hex')}`;
+    const publicToken = await this.publicToken(pool, 'inv');
     const dueDate = new Date();
     dueDate.setDate(dueDate.getDate() + 15); // Default 15 days due date
 
     const invRes = await pool.query(
-      `INSERT INTO invoices 
+      `INSERT INTO invoices
         (invoice_number, public_token, lead_id, quotation_id, title, client_name, client_email, client_phone, client_address,
          items, subtotal, tax_amount, discount_amount, total_amount, paid_amount, due_amount,
          status, due_date, notes, created_by)
@@ -657,6 +540,7 @@ export class FinanceService {
       ]
     );
 
+    await pool.query('UPDATE invoices SET seller_snapshot=$1,client_gstin=$2,place_of_supply=$3,gst_type=$4,gst_rate=$5,terms=$6 WHERE id=$7', [JSON.stringify(quote.seller_snapshot || await this.seller(pool)),quote.client_gstin,quote.place_of_supply,quote.gst_type,quote.gst_rate,quote.terms,invRes.rows[0].id]);
     // Mark quotation status as converted
     await pool.query(
       `UPDATE quotations SET status = 'converted', updated_at = NOW() WHERE id = $1`,
@@ -684,7 +568,6 @@ export class FinanceService {
       limit?: number;
     }
   ) {
-    await this.ensureTables(pool);
     const { search, status, leadId, page = 1, limit = 20 } = query;
     const params: any[] = [];
     let idx = 1;
@@ -718,7 +601,7 @@ export class FinanceService {
 
     const offset = (page - 1) * limit;
     const dataRes = await pool.query(
-      `SELECT 
+      `SELECT
         i.*,
         l.name AS lead_name,
         l.phone AS lead_phone,
@@ -736,7 +619,7 @@ export class FinanceService {
 
     // Summary Metrics
     const metricsRes = await pool.query(`
-      SELECT 
+      SELECT
         COUNT(*)::int AS total_invoices,
         COALESCE(SUM(total_amount), 0)::numeric AS total_billed,
         COALESCE(SUM(paid_amount), 0)::numeric AS total_paid,
@@ -761,9 +644,8 @@ export class FinanceService {
 
   // 11. Get Single Invoice by ID
   async getInvoiceById(pool: Pool, id: string) {
-    await this.ensureTables(pool);
     const res = await pool.query(
-      `SELECT 
+      `SELECT
         i.*,
         l.name AS lead_name,
         l.phone AS lead_phone,
@@ -785,7 +667,9 @@ export class FinanceService {
   }
 
   // 12. Create Direct Invoice
-  async createInvoice(
+  async createInvoice(pool: Pool, userId: string, data: any) { return this.transaction(pool, connection => this.createInvoiceInTransaction(connection, userId, data)); }
+
+  private async createInvoiceInTransaction(
     pool: Pool,
     userId: string,
     data: {
@@ -797,6 +681,11 @@ export class FinanceService {
       client_address?: string;
       due_date?: string;
       items: LineItem[];
+      client_gstin?: string;
+      place_of_supply?: string;
+      gst_type?: string;
+      gst_rate?: number;
+      terms?: string;
       discount_amount?: number;
       payment_mode?: string;
       transaction_id?: string;
@@ -805,40 +694,22 @@ export class FinanceService {
       notes?: string;
     }
   ) {
-    await this.ensureTables(pool);
     if (!data.title || !data.client_name) {
       throw new BadRequestException('Title and Client Name are required');
     }
 
-    const items = data.items || [];
-    let subtotal = 0;
-    let taxAmount = 0;
-
-    for (const item of items) {
-      const lineSub = (Number(item.qty) || 1) * (Number(item.rate) || 0);
-      const lineTax = (lineSub * (Number(item.tax_pct) || 0)) / 100;
-      subtotal += lineSub;
-      taxAmount += lineTax;
-      item.amount = Math.round((lineSub + lineTax) * 100) / 100;
-    }
-
-    const discountAmount = Number(data.discount_amount) || 0;
-    const totalAmount = Math.max(0, subtotal + taxAmount - discountAmount);
-    const paidAmount = Number(data.paid_amount) || 0;
-    const dueAmount = Math.max(0, totalAmount - paidAmount);
-
-    let status = data.status || 'unpaid';
-    if (paidAmount >= totalAmount && totalAmount > 0) {
-      status = 'paid';
-    } else if (paidAmount > 0 && paidAmount < totalAmount) {
-      status = 'partial';
-    }
-
+    const seller = await this.seller(pool);
+    const gstType = data.gst_type || 'cgst_sgst';
+    const { items, subtotal, taxAmount, discountAmount, totalAmount } = calculateDocument(data.items, 'fixed', data.discount_amount ?? 0, gstType, data.gst_rate ?? 18);
+    this.validateTaxDetails(data,seller,taxAmount);
+    const paidAmount = amount(data.paid_amount ?? 0, 'paid amount', totalAmount);
+    const dueAmount = roundMoney(totalAmount - paidAmount);
+    const status = dueAmount === 0 ? 'paid' : paidAmount > 0 ? 'partial' : 'unpaid';
     const invoiceNumber = await this.generateInvoiceNumber(pool);
-    const publicToken = `inv_${crypto.randomBytes(18).toString('hex')}`;
+    const publicToken = await this.publicToken(pool, 'inv');
 
     const res = await pool.query(
-      `INSERT INTO invoices 
+      `INSERT INTO invoices
         (invoice_number, public_token, lead_id, title, client_name, client_email, client_phone, client_address,
          items, subtotal, tax_amount, discount_amount, total_amount, paid_amount, due_amount,
          status, due_date, payment_mode, transaction_id, notes, created_by, paid_at)
@@ -870,55 +741,41 @@ export class FinanceService {
       ]
     );
 
-    return res.rows[0];
+    await pool.query(`UPDATE invoices SET seller_snapshot=$1, client_gstin=$2, place_of_supply=$3, gst_type=$4, gst_rate=$5, terms=$6 WHERE id=$7`,
+      [JSON.stringify(seller), data.client_gstin || null, data.place_of_supply || seller.state || null, gstType, data.gst_rate ?? 18, data.terms || null, res.rows[0].id]);
+    if (paidAmount > 0) await pool.query(`INSERT INTO payments(invoice_id,amount,payment_mode,reference_no,created_by,payment_date) VALUES($1,$2,$3,$4,$5,CURRENT_DATE)`, [res.rows[0].id, paidAmount, data.payment_mode || null, data.transaction_id || null, userId]);
+    return { ...res.rows[0], seller_snapshot: seller, client_gstin: data.client_gstin, place_of_supply: data.place_of_supply || seller.state, gst_type: gstType };
   }
 
   // 13. Record Payment on Invoice
-  async recordInvoicePayment(
-    pool: Pool,
-    invoiceId: string,
-    data: {
-      amount: number;
-      payment_mode: string;
-      transaction_id?: string;
-      notes?: string;
-    }
-  ) {
-    await this.ensureTables(pool);
-    const invoice = await this.getInvoiceById(pool, invoiceId);
-
-    const newPaid = Number(invoice.paid_amount) + Number(data.amount);
-    const total = Number(invoice.total_amount);
-    const due = Math.max(0, total - newPaid);
-
-    let newStatus = 'unpaid';
-    if (newPaid >= total) {
-      newStatus = 'paid';
-    } else if (newPaid > 0) {
-      newStatus = 'partial';
-    }
-
-    const res = await pool.query(
-      `UPDATE invoices SET
-        paid_amount = $1,
-        due_amount = $2,
-        status = $3,
-        payment_mode = COALESCE($4, payment_mode),
-        transaction_id = COALESCE($5, transaction_id),
-        paid_at = CASE WHEN $3 = 'paid' THEN NOW() ELSE paid_at END,
-        updated_at = NOW()
-       WHERE id = $6
-       RETURNING *`,
-      [newPaid, due, newStatus, data.payment_mode, data.transaction_id || null, invoiceId]
-    );
-
-    return res.rows[0];
+  async recordInvoicePayment(pool: Pool, invoiceId: string, data: { amount: number; payment_mode: string; transaction_id?: string; notes?: string; idempotency_key?: string }, userId?: string) {
+    const payment = amount(data.amount, 'payment amount');
+    if (payment <= 0) throw new BadRequestException('Payment amount must be positive');
+    if (!['cash','bank_transfer','upi','cheque','card','online'].includes(data.payment_mode)) throw new BadRequestException('Invalid payment mode');
+    if (!data.idempotency_key || !/^[a-f0-9-]{36}$/i.test(data.idempotency_key)) throw new BadRequestException('A payment idempotency key is required');
+    return this.transaction(pool, async connection => {
+      const result = await connection.query('SELECT * FROM invoices WHERE id=$1 AND is_deleted=false FOR UPDATE', [invoiceId]);
+      const invoice = result.rows[0];
+      if (!invoice) throw new NotFoundException('Invoice not found');
+      const existing = await connection.query('SELECT id,amount,payment_mode FROM payments WHERE invoice_id=$1 AND idempotency_key=$2', [invoiceId,data.idempotency_key]);
+      if (existing.rowCount) {
+        if (Number(existing.rows[0].amount)!==payment || existing.rows[0].payment_mode!==data.payment_mode) throw new BadRequestException('This payment request was already used for different payment details');
+        return invoice;
+      }
+      if (invoice.status === 'cancelled') throw new BadRequestException('Cannot pay a cancelled invoice');
+      const due = roundMoney(Number(invoice.total_amount) - Number(invoice.paid_amount));
+      if (payment > due) throw new BadRequestException('Payment exceeds the outstanding balance');
+      await connection.query(`INSERT INTO payments(invoice_id,amount,payment_mode,reference_no,notes,created_by,payment_date,idempotency_key) VALUES($1,$2,$3,$4,$5,$6,CURRENT_DATE,$7)`, [invoiceId,payment,data.payment_mode,data.transaction_id || null,data.notes || null,userId || null,data.idempotency_key]);
+      const remaining = roundMoney(due-payment);
+      const updated = await connection.query(`UPDATE invoices SET paid_amount=paid_amount+$1,due_amount=$2::numeric,status=$3,payment_mode=$4,transaction_id=$5,paid_at=CASE WHEN $2::numeric=0 THEN NOW() ELSE paid_at END,updated_at=NOW() WHERE id=$6 RETURNING *`, [payment,remaining,remaining===0?'paid':'partial',data.payment_mode,data.transaction_id || null,invoiceId]);
+      return updated.rows[0];
+    });
   }
 
   // 14. Delete Invoice
   async deleteInvoice(pool: Pool, id: string) {
-    await this.ensureTables(pool);
-    await pool.query(`UPDATE invoices SET is_deleted = true, updated_at = NOW() WHERE id = $1`, [id]);
+    const result=await pool.query(`UPDATE invoices SET is_deleted = true, updated_at = NOW() WHERE id = $1 AND is_deleted=false AND paid_amount=0 AND status<>'paid' RETURNING id`, [id]);
+    if (!result.rowCount) throw new BadRequestException('Invoices with recorded payments cannot be deleted');
     return { success: true, message: 'Invoice deleted successfully' };
   }
 
@@ -926,16 +783,14 @@ export class FinanceService {
   async getPublicInvoice(token: string) {
     if (!token) throw new BadRequestException('Token required');
 
-    const masterPool = this.dbManagerService.getMasterPool();
-    const compRes = await masterPool.query(`SELECT db_name FROM companies WHERE is_active = true`);
+    const compRes = await this.publicCompanies(token);
 
     for (const comp of compRes.rows) {
       try {
         const pool = this.tenantPoolService.getPool(comp.db_name);
-        await this.ensureTables(pool);
 
         const res = await pool.query(
-          `SELECT 
+          `SELECT
             i.*,
             l.name AS lead_name,
             l.phone AS lead_phone,
@@ -953,25 +808,11 @@ export class FinanceService {
           const settingsRes = await pool.query(
             `SELECT value FROM settings WHERE key = 'about_company' LIMIT 1`
           );
-          const company = settingsRes.rows[0]?.value || {
-            companyName: 'DigiInk Solutions',
-            brandName: 'DigiInk CRM',
-            email: 'support@digiinksolutions.com',
-            phone: '+91 9024154995',
-            website: 'https://www.digiinksolutions.com',
-            gstin: '08AGHPP4568R1ZD',
-            addressLine1: '318 3rd and 4th, Metro Station New Aatish Market',
-            addressLine2: 'Devi Nagar, Mansarovar, Jaipur, Rajasthan 302020',
-            bankName: 'HDFC Bank',
-            accountNumber: '50200012345678',
-            ifscCode: 'HDFC0001234',
-            upiId: 'digiink@hdfcbank',
-          };
+          const company = res.rows[0].seller_snapshot || settingsRes.rows[0]?.value || {};
 
           return {
             invoice: res.rows[0],
             company,
-            dbName: comp.db_name,
           };
         }
       } catch {

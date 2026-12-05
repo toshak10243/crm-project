@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException, BadGatewayException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
 
@@ -53,6 +53,7 @@ export class IvrService {
           }),
         });
 
+        if (!res.ok) throw new BadGatewayException('Telephony provider rejected the call');
         const data: any = await res.json().catch(() => ({}));
         this.logger.log(`Vi CPaaS API response: ${JSON.stringify(data)}`);
 
@@ -64,41 +65,11 @@ export class IvrService {
         };
       } catch (err: any) {
         this.logger.error(`Failed to call Vi CPaaS: ${err.message}`);
-        // Fallback to local record
+        throw new BadGatewayException('Telephony provider could not initiate this call');
       }
     }
 
-    // Default / Pending Credentials Mode:
-    // Create an outgoing call entry in ivr_calls so the system works end-to-end
-    const mockCallId = Math.floor(100000000 + Math.random() * 900000000).toString();
-    const mockRecId = Math.floor(100000000 + Math.random() * 900000000).toString();
-    const durationSeconds = Math.floor(10 + Math.random() * 50);
-
-    const recordingUrl = `${baseUrl}/fetch-voice-recording?circle=${circle}&callid=${mockCallId}&recid=${mockRecId}&type=3`;
-
-    const insertSql = `
-      INSERT INTO ivr_calls (
-        call_type, caller, receiver, recording_url, call_duration, lead_id, lead_name
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-      RETURNING *
-    `;
-
-    const res = await dbPool.query(insertSql, [
-      'outgoing',
-      payload.agentName || 'Agent',
-      payload.leadName || cleanCustomer,
-      recordingUrl,
-      `${durationSeconds} s`,
-      payload.leadId || null,
-      payload.leadName || 'Customer',
-    ]);
-
-    return {
-      status: 'success',
-      provider: 'ready_for_vi_cpaas',
-      call: res.rows[0],
-      message: 'Call logged successfully. Vi CPaaS credentials pending in .env file.',
-    };
+    throw new ServiceUnavailableException('Configure your telephony provider credentials before placing calls');
   }
 
   // 2. Process Vi CPaaS Webhook (Incoming call, Outgoing call ended, Recording ready)

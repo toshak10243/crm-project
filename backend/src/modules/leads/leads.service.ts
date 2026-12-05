@@ -1,9 +1,18 @@
+import { isOwner, TenantUser } from '../../common/security/access-policy';
+import { ForbiddenException } from '@nestjs/common';
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { CreateLeadDto } from './dto/create-lead.dto';
 
 @Injectable()
 export class LeadsService {
+  async assertLeadAccess(pool: Pool, id: string, user: TenantUser) {
+    if (isOwner(user)) return;
+    if (!this.isValidUuid(id)) throw new BadRequestException('Invalid lead ID');
+    const result = await pool.query('SELECT id FROM leads WHERE id = $1 AND assigned_to = $2 AND is_deleted = false', [id, user.id]);
+    if (!result.rowCount) throw new ForbiddenException('You can only access leads assigned to you');
+  }
+
   private isValidUuid(val: any): boolean {
     return typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim());
   }
@@ -102,7 +111,7 @@ export class LeadsService {
     const last10 = rawDigits.length > 10 ? rawDigits.slice(-10) : rawDigits;
 
     let sql = `
-      SELECT id, lead_number, name, phone, email, created_at, is_deleted
+      SELECT id, lead_number, name, phone, email, created_at, is_deleted, assigned_to
       FROM leads
       WHERE is_deleted = false
         AND (
@@ -132,7 +141,7 @@ export class LeadsService {
       const existing = await this.checkDuplicateLead(pool, fullPhone);
       if (existing) {
         throw new BadRequestException(
-          `Lead already exists with this phone number (${existing.phone}) as "${existing.name}" (Lead #${existing.lead_number}). Duplicate leads are not allowed.`
+          'A lead with this phone number already exists. Ask your administrator to check its assignment.'
         );
       }
     }
@@ -163,7 +172,7 @@ export class LeadsService {
         dto.lead_received_on && !receivedOnDate ? String(dto.lead_received_on).trim() : undefined;
 
       const finalCustomData = {
-        ...(dto.custom_data || {}),
+        ...dto.custom_data,
         ...(dto.address ? { address: dto.address } : {}),
         ...(dto.feedback ? { feedback: dto.feedback } : {}),
         ...(receivedChannel ? { lead_received_channel: receivedChannel } : {}),
@@ -187,7 +196,18 @@ export class LeadsService {
       `;
 
       const fullPhone = dto.country_code ? `${dto.country_code} ${dto.phone}`.trim() : dto.phone;
-      const safeAssignedTo = this.toUuidOrNull(dto.assigned_to);
+      let safeAssignedTo = this.toUuidOrNull(dto.assigned_to);
+      if (!safeAssignedTo) {
+        const auto = await client.query("SELECT value FROM settings WHERE key='auto_assign_leads'");
+        if ([true,'true'].includes(auto.rows[0]?.value)) {
+          await client.query("SELECT pg_advisory_xact_lock(hashtext('crm_auto_assign'))");
+          const source = await client.query(`SELECT u.id FROM lead_sources s JOIN users u ON u.id=s.assigned_manager_id AND u.is_active=true WHERE s.name=$1 LIMIT 1`,[dto.lead_from || '']);
+          const candidate = source.rowCount ? source : await client.query(`SELECT u.id FROM users u LEFT JOIN leads l ON l.assigned_to=u.id AND l.is_deleted=false
+            WHERE u.is_active=true AND u.role IN ('agent','sales_executive','counselor','telecaller','manager') AND ($1::uuid IS NULL OR u.branch_id=$1)
+            GROUP BY u.id ORDER BY COUNT(l.id),u.created_at,u.id LIMIT 1`,[this.toUuidOrNull(dto.branch_id)]);
+          safeAssignedTo=candidate.rows[0]?.id || null;
+        }
+      }
 
       const params = [
         fullName,
@@ -233,7 +253,7 @@ export class LeadsService {
             `Follow-up call with ${newLead.name}`,
             dto.followup_remark || 'Scheduled followup from lead creation',
             dto.next_followup_date,
-            dto.assigned_to || currentUserId,
+            safeAssignedTo || currentUserId,
             currentUserId,
           ],
         );
@@ -570,6 +590,7 @@ export class LeadsService {
     if (!leads || !Array.isArray(leads) || leads.length === 0) {
       throw new BadRequestException('No leads provided to import');
     }
+    if (leads.length > 5000) throw new BadRequestException('Import at most 5,000 leads per file');
 
     const client = await pool.connect();
     try {
@@ -602,7 +623,7 @@ export class LeadsService {
         const city = getVal('city', 'location') || null;
         const address = getVal('address', 'full address') || null;
         const leadFrom = getVal('lead_from', 'lead from', 'source', 'lead source') || 'Bulk Import';
-        const leadReceivedOn = getVal('lead_received_on', 'lead received on', 'received on') || 'Excel Upload';
+        const _leadReceivedOn = getVal('lead_received_on', 'lead received on', 'received on') || 'Excel Upload';
         const remark = getVal('remark', 'remarks', 'note', 'notes', 'comment') || null;
         const referBy = getVal('refer', 'refer by', 'referred by') || null;
 
@@ -715,7 +736,7 @@ export class LeadsService {
           : undefined;
 
       const finalCustomData: Record<string, any> = {
-        ...(old.custom_data || {}),
+        ...old.custom_data,
         ...(body.custom_data && typeof body.custom_data === 'object' ? body.custom_data : {}),
       };
       if (receivedChannel !== undefined) {
@@ -856,27 +877,23 @@ export class LeadsService {
         'Lead From': finalLeadFrom || 'N/A',
       };
 
-      try {
+      {
         await client.query(
           `INSERT INTO lead_activity_history (
             lead_id, event_type, lead_status, data, updated_by_name
           ) VALUES ($1, $2, $3, $4, $5)`,
           [leadId, 'Lead Updated', statusName, JSON.stringify(historyData), user?.name || 'Admin'],
         );
-      } catch {
-        // Safe fallback if history table not present
       }
 
       // If remark changed, also add to remarks table safely
       if (finalRemark && finalRemark !== old.remark) {
-        try {
+        {
           await client.query(
             `INSERT INTO lead_remarks (lead_id, remark, created_by, created_by_name)
              VALUES ($1, $2, $3, $4)`,
             [leadId, finalRemark, this.toUuidOrNull(user?.id), user?.name || 'Admin'],
           );
-        } catch {
-          // Safe fallback if remarks insert fails
         }
       }
 
@@ -910,7 +927,7 @@ export class LeadsService {
     recentSource?: string;
     performersTimeframe?: string;
     performersRole?: string;
-  }) {
+  }, restrictedUserId?: string) {
     // Helper to calculate date ranges for presets
     const getRange = (timeframe?: string) => {
       if (!timeframe || timeframe === 'all') return { start: null, end: null };
@@ -959,6 +976,7 @@ export class LeadsService {
       const clauses: string[] = ['l.is_deleted = false'];
       const p: any[] = [];
       let idx = 1;
+      if (restrictedUserId) { clauses.push(`l.assigned_to = $${idx++}`); p.push(restrictedUserId); }
 
       if (opts.startDate) {
         clauses.push(`l.created_at >= $${idx++}`);
@@ -1007,13 +1025,13 @@ export class LeadsService {
 
     // 2. Today Followups
     const todayFollowupsRes = await pool.query(
-      `SELECT count(*) FROM leads l WHERE DATE(l.next_followup_date) = CURRENT_DATE AND l.is_deleted = false`,
+      `SELECT count(*) FROM leads l WHERE DATE(l.next_followup_date) = CURRENT_DATE AND l.is_deleted = false AND ($1::uuid IS NULL OR l.assigned_to=$1)`, [restrictedUserId || null],
     );
     const todayFollowup = parseInt(todayFollowupsRes.rows[0]?.count || '0', 10);
 
     // 3. All Followups (pending future or overdue)
     const allFollowupsRes = await pool.query(
-      `SELECT count(*) FROM leads l WHERE l.next_followup_date IS NOT NULL AND l.is_deleted = false`,
+      `SELECT count(*) FROM leads l WHERE l.next_followup_date IS NOT NULL AND l.is_deleted = false AND ($1::uuid IS NULL OR l.assigned_to=$1)`, [restrictedUserId || null],
     );
     const allFollowup = parseInt(allFollowupsRes.rows[0]?.count || '0', 10);
 
@@ -1023,7 +1041,7 @@ export class LeadsService {
        WHERE l.date_of_birth IS NOT NULL 
          AND EXTRACT(MONTH FROM l.date_of_birth) = EXTRACT(MONTH FROM CURRENT_DATE) 
          AND EXTRACT(DAY FROM l.date_of_birth) = EXTRACT(DAY FROM CURRENT_DATE)
-         AND l.is_deleted = false`,
+         AND l.is_deleted = false AND ($1::uuid IS NULL OR l.assigned_to=$1)`, [restrictedUserId || null],
     );
     const todayBirthday = parseInt(todayBirthdaysRes.rows[0]?.count || '0', 10);
 
@@ -1032,7 +1050,7 @@ export class LeadsService {
     const totalBranches = parseInt(branchesRes.rows[0]?.count || '0', 10);
 
     // 4c. Total Counselors / Agents
-    const counselorsRes = await pool.query(`SELECT count(*) FROM users WHERE is_active = true`);
+    const counselorsRes = await pool.query(`SELECT count(*) FROM users WHERE is_active = true AND ($1::uuid IS NULL OR id=$1)`, [restrictedUserId || null]);
     const totalCounselors = parseInt(counselorsRes.rows[0]?.count || '0', 10);
 
     // 5. Total IVR Calls & durations (Safe fallback)
@@ -1044,8 +1062,8 @@ export class LeadsService {
           COUNT(*) FILTER (WHERE call_type = 'incoming') AS incoming_calls,
           COUNT(*) FILTER (WHERE call_type = 'outgoing') AS outgoing_calls,
           COALESCE(SUM(NULLIF(regexp_replace(call_duration, '[^0-9]', '', 'g'), '')::int), 0) AS total_duration_seconds
-        FROM ivr_calls
-      `);
+        FROM ivr_calls WHERE ($1::uuid IS NULL OR lead_id IN (SELECT id FROM leads WHERE assigned_to=$1))
+      `,[restrictedUserId || null]);
       if (callsRes.rows[0]) {
         callStats = callsRes.rows[0];
       }
@@ -1068,7 +1086,7 @@ export class LeadsService {
       trendEnd = now.toISOString().split('T')[0];
     }
 
-    const trendManager = filters?.velocityManagerId || filters?.managerId;
+    const trendManager = restrictedUserId || filters?.velocityManagerId || filters?.managerId;
     const trendStatus = filters?.velocityStatusId || filters?.statusId;
     const trendBranch = filters?.branchId;
     const trendSource = filters?.source;
@@ -1237,6 +1255,7 @@ export class LeadsService {
       perfParams.push(filters.performersRole);
     }
 
+    if (restrictedUserId) { perfRoleClause += ` AND u.id=$${pfIdx++}`; perfParams.push(restrictedUserId); }
     const performersRes = await pool.query(`
       SELECT 
         u.id,

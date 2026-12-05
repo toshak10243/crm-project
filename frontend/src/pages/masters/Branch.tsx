@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CrmLayout } from '../../components/layout/CrmLayout';
 import apiClient from '../../lib/api';
@@ -12,12 +13,9 @@ interface BranchItem {
 }
 
 export const BranchPage: React.FC = () => {
-  const [branches, setBranches] = useState<BranchItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
   const [rowsPerPage, setRowsPerPage] = useState<number>(10);
   const [page, setPage] = useState<number>(1);
-  const [totalRecords, setTotalRecords] = useState<number>(0);
 
   // Modal states: 'add' | 'edit' | null
   const [modalMode, setModalMode] = useState<'add' | 'edit' | null>(null);
@@ -27,38 +25,18 @@ export const BranchPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Fetch branches from database
-  const fetchBranches = async () => {
-    setLoading(true);
-    try {
-      const params: any = {
-        page,
-        limit: rowsPerPage,
-      };
-      if (search.trim()) {
-        params.search = search.trim();
-      }
+  const [appliedSearch,setAppliedSearch]=useState('');
+  const {data:result,isFetching:loading,refetch:fetchBranches}=useQuery({queryKey:['branches', page, rowsPerPage, appliedSearch],queryFn:async()=>{const params: Record<string,string|number> = {page,limit:rowsPerPage}; if(appliedSearch)params.search=appliedSearch;return (await apiClient.get('/branches', { params })).data?.data || {};}});
+  const totalRecords=result?.total || 0;
+  const branches: BranchItem[] = result?.records || [];
 
-      const res = await apiClient.get('/branches', { params });
-      const data = res.data?.data || {};
-      setBranches(data.records || []);
-      setTotalRecords(data.total || 0);
-    } catch (err) {
-      console.error('Failed to fetch branches', err);
-      setBranches([]);
-      setTotalRecords(0);
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  useEffect(() => {
-    fetchBranches();
-  }, [page, rowsPerPage]);
+
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setAppliedSearch(search.trim());
     setPage(1);
-    fetchBranches();
   };
 
   const openAddModal = () => {

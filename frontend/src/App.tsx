@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useAuthStore } from './store/auth.store';
+import { useState, useEffect, Suspense, useMemo } from 'react';
 import { RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { router } from './router';
@@ -6,7 +7,7 @@ import { SessionExpiredModal } from './components/common/SessionExpiredModal';
 import { SESSION_EXPIRED_EVENT } from './lib/api';
 
 // React Query client setup - configured for instant live sync without manual browser refreshes
-const queryClient = new QueryClient({
+const createQueryClient = () => new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
@@ -18,15 +19,21 @@ const queryClient = new QueryClient({
 });
 
 function App() {
+  const identity = useAuthStore(state => `${state.user?.companySlug || 'public'}:${state.user?.id || 'public'}`);
+  const queryClient = useMemo(() => { void identity; return createQueryClient(); }, [identity]);
   const [showExpiredModal, setShowExpiredModal] = useState(false);
 
   useEffect(() => {
     const handleExpired = () => {
-      setShowExpiredModal(true);
+      if (window.location.pathname !== '/login') setShowExpiredModal(true);
     };
 
+    const unsubscribe = router.subscribe(state => { if (state.location.pathname === '/login') setShowExpiredModal(false); });
+    const unsubscribeAuth = useAuthStore.subscribe(state => { if (state.accessToken) setShowExpiredModal(false); });
     window.addEventListener(SESSION_EXPIRED_EVENT, handleExpired);
     return () => {
+      unsubscribe();
+      unsubscribeAuth();
       window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpired);
     };
   }, []);
@@ -38,9 +45,9 @@ function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <Suspense fallback={<div role="status" className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading workspace…</div>}><RouterProvider router={router} /></Suspense>
       <SessionExpiredModal
-        isOpen={showExpiredModal}
+        isOpen={showExpiredModal && window.location.pathname !== '/login'}
         onLoginAgain={handleLoginAgain}
       />
     </QueryClientProvider>

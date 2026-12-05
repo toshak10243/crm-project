@@ -18,6 +18,11 @@ import { Pool } from 'pg';
 export class WaDaddyController {
   constructor(private readonly waDaddyService: WaDaddyService) {}
 
+  @Post('campaigns/:id/dispatch')
+  async dispatch(@CurrentDb() pool: Pool, @Param('id') id: string, @Body() body: Parameters<WaDaddyService['dispatch']>[2]) {
+    return {data:await this.waDaddyService.dispatch(pool,id,body)};
+  }
+
   // 1. CONTACTS
   @Get('contacts')
   async getContacts(

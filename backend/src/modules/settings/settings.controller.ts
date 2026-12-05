@@ -1,3 +1,4 @@
+import { canUseFinance } from '../../common/security/access-policy';
 import {
   Controller,
   Get,
@@ -7,8 +8,6 @@ import {
   Param,
   Body,
   UseGuards,
-  HttpCode,
-  HttpStatus,
 } from '@nestjs/common';
 import { SettingsService } from './settings.service';
 import { JwtGuard } from '../../common/guards/jwt.guard';
@@ -142,8 +141,12 @@ export class SettingsController {
 
   // 6. ABOUT COMPANY
   @Get('about-company')
-  async getAboutCompany(@CurrentDb() dbPool: Pool) {
+  async getAboutCompany(@CurrentDb() dbPool: Pool, @CurrentUser() user: any) {
     const data = await this.settingsService.getAboutCompany(dbPool);
+    if (!canUseFinance(user) && data) {
+      const {companyName,brandName,logoUrl,tagline,email,phone,website,addressLine1,addressLine2,city,state,pincode,country,gstin}=data;
+      return {data:{companyName,brandName,logoUrl,tagline,email,phone,website,addressLine1,addressLine2,city,state,pincode,country,gstin},message:'Company profile fetched'};
+    }
     return { data, message: 'About company fetched successfully' };
   }
 

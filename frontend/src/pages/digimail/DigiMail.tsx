@@ -58,6 +58,9 @@ const DigiMailPage: React.FC = () => {
   const queryClient = useQueryClient();
 
   // Active Tab
+  const {data:connections} = useQuery({queryKey:['integrations'],queryFn:async()=>(await api.get('/integrations')).data.data});
+  const {data:mailCompany} = useQuery({queryKey:['settings-about-company'],queryFn:async()=>(await api.get('/settings/about-company')).data.data});
+  const smtp = connections?.find((connection: {type:string}) => connection.type === 'smtp');
   const [activeTab, setActiveTab] = useState<'compose' | 'campaigns' | 'logs' | 'templates'>('compose');
 
   // Filter & Search states
@@ -256,7 +259,7 @@ const DigiMailPage: React.FC = () => {
       // Professional SweetAlert Pop-up Confirmation
       Swal.fire({
         icon: 'success',
-        title: 'Campaign Dispatched!',
+        title: 'Campaign Queued!',
         html: `
           <div style="font-size: 13px; color: #475569; line-height: 1.6; text-align: left; padding: 6px 12px;">
             <p><strong>Total Recipients:</strong> ${sentCount} Client(s)</p>
@@ -264,7 +267,7 @@ const DigiMailPage: React.FC = () => {
             <p><strong>Tracking:</strong> Open status tracking pixel is enabled.</p>
           </div>
         `,
-        confirmButtonText: 'Great, View Logs',
+        confirmButtonText: 'View campaign progress',
         confirmButtonColor: '#003884',
         showCancelButton: true,
         cancelButtonText: 'Stay on Composer',
@@ -276,7 +279,7 @@ const DigiMailPage: React.FC = () => {
         },
       }).then((result) => {
         if (result.isConfirmed) {
-          setActiveTab('logs');
+          setActiveTab('campaigns');
         }
       });
     },
@@ -359,11 +362,11 @@ const DigiMailPage: React.FC = () => {
     allRecipients.find((r) => selectedLeadIds.has(r.id)) ||
     allRecipients[0] || {
       id: 'default',
-      name: 'Suvjeet Sir',
-      email: 'di.suvjeet2505@gmail.com',
-      phone: '+91 97114 45566',
+      name: 'Example Customer',
+      email: 'customer@example.com',
+      phone: '+91 90000 00000',
       city: 'Ahmedabad',
-      company: 'DigiInk Solutions',
+      company: 'Example Company',
     };
 
   const previewSubject = emailSubject
@@ -399,10 +402,10 @@ const DigiMailPage: React.FC = () => {
 
           {/* Connected SMTP Account Pill */}
           <div className="flex items-center gap-3 self-start md:self-auto bg-slate-50 border border-slate-200 px-3.5 py-2 rounded-xl text-xs">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+            <span className={`w-2.5 h-2.5 rounded-full ${smtp?.enabled ? 'bg-emerald-500' : 'bg-amber-500'}`} />
             <div>
-              <p className="text-[10px] uppercase font-bold text-slate-400">SMTP Active</p>
-              <p className="font-semibold text-slate-800">hostingdigiink@gmail.com (Max 500/run)</p>
+              <p className="text-[10px] uppercase font-bold text-slate-400">{smtp?.enabled ? 'Workspace SMTP enabled' : 'SMTP setup required'}</p>
+              <p className="font-semibold text-slate-800">{smtp?.config?.fromEmail || 'Connect your email in Settings'}</p>
             </div>
           </div>
         </div>
@@ -684,6 +687,11 @@ const DigiMailPage: React.FC = () => {
                 ))}
               </div>
 
+              <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-4"><p className="text-xs font-semibold text-slate-700 mb-3">Start with a ready-to-use layout</p><div className="flex flex-wrap gap-2">{[
+                {name:'Welcome',subject:'Welcome — thank you for connecting',message:'Thank you for getting in touch. We look forward to understanding your requirements and helping your business grow.'},
+                {name:'Follow-up',subject:'Following up on our conversation',message:'It was a pleasure speaking with you. Please let us know if you have any questions about the proposal or would like to discuss the next steps.'},
+                {name:'Meeting reminder',subject:'A quick reminder about our meeting',message:'We look forward to our upcoming discussion. Please reply to this email if you need to reschedule or have any questions.'}
+              ].map(layout=><button key={layout.name} type="button" className="bg-white rounded-lg border border-blue-100 px-3 py-2 text-xs font-semibold text-[#003884] hover:bg-blue-50" onClick={()=>{setEmailSubject(layout.subject);const brand=String(mailCompany?.brandName || mailCompany?.companyName || 'Your team').replace(/[<>&]/g,'');setHtmlContent(`<div style="background:#f1f5f9;padding:28px;font-family:Arial,sans-serif"><div style="max-width:600px;margin:auto;background:white;border-radius:12px;overflow:hidden"><div style="background:#003884;color:white;padding:24px;font-size:20px;font-weight:bold">${brand}</div><div style="padding:28px;color:#334155;line-height:1.8"><h2 style="color:#0f172a;font-size:22px">${layout.subject}</h2><p>Hello [Client Name],</p><p>${layout.message}</p><p>Best regards,<br><strong>${brand}</strong></p></div><div style="padding:16px 28px;background:#f8fafc;font-size:12px;color:#64748b">Reply to this email to reach our team.</div></div></div>`);}}>{layout.name}</button>)}</div>{!smtp?.enabled&&<a href="/settings#sec-integrations" className="block mt-3 text-xs font-semibold text-blue-700">Connect your business email in Settings to enable sending →</a>}</div>
               {/* SIDE-BY-SIDE CONTAINER: Left (Editor) vs Right (Live Rendered Preview) */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
                 {/* Left: Code Editor */}
@@ -732,7 +740,7 @@ const DigiMailPage: React.FC = () => {
                     {/* Fake Email Client Header */}
                     <div className="bg-slate-100/90 border-b border-slate-200 px-4 py-3 space-y-1.5 text-[11px] text-slate-600">
                       <div>
-                        <strong>From:</strong> DigiInk Solutions &lt;hostingdigiink@gmail.com&gt;
+                        <strong>From:</strong> {smtp?.config?.fromName || 'Your company'} &lt;{smtp?.config?.fromEmail || 'Configure SMTP in Settings'}&gt;
                       </div>
                       <div>
                         <strong>To:</strong> <span className="text-slate-900 font-semibold">{sampleLead.name}</span> &lt;{sampleLead.email}&gt;
@@ -750,8 +758,8 @@ const DigiMailPage: React.FC = () => {
                     {/* Rendered HTML Container */}
                     <div
                       className="p-4 flex-1 overflow-auto bg-white text-xs text-slate-800 prose prose-sm max-w-none min-h-[300px]"
-                      dangerouslySetInnerHTML={{ __html: previewHtml }}
-                    />
+                      data-email-preview="true"
+                    ><iframe title="Email preview" sandbox="" referrerPolicy="no-referrer" srcDoc={previewHtml} className="w-full min-h-[480px] border-0" /></div>
                   </div>
                 </div>
               </div>
@@ -764,7 +772,7 @@ const DigiMailPage: React.FC = () => {
 
                 <button
                   type="button"
-                  disabled={sendEmailMutation.isPending || selectedLeadIds.size === 0}
+                  disabled={!smtp?.enabled || sendEmailMutation.isPending || selectedLeadIds.size === 0}
                   onClick={() => sendEmailMutation.mutate()}
                   className={`inline-flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-bold text-white rounded-xl shadow-xs transition-all cursor-pointer ${
                     sendEmailMutation.isPending || selectedLeadIds.size === 0

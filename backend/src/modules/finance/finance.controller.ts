@@ -175,10 +175,11 @@ export class FinanceController {
   @UseGuards(JwtGuard)
   async recordInvoicePayment(
     @CurrentDb() pool: Pool,
+    @CurrentUser() user: any,
     @Param('id') id: string,
-    @Body() body: { amount: number; payment_mode: string; transaction_id?: string; notes?: string }
+    @Body() body: { amount: number; payment_mode: string; transaction_id?: string; notes?: string; idempotency_key?: string }
   ) {
-    const result = await this.financeService.recordInvoicePayment(pool, id, body);
+    const result = await this.financeService.recordInvoicePayment(pool, id, body, user.id);
     return { success: true, data: result, message: 'Payment recorded successfully' };
   }
 

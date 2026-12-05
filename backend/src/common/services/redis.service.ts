@@ -6,6 +6,7 @@ import Redis from 'ioredis';
 
 @Injectable()
 export class RedisService implements OnModuleDestroy {
+  async ping() { return this.client.ping(); }
   private client: Redis;
 
   constructor() {
@@ -40,6 +41,13 @@ export class RedisService implements OnModuleDestroy {
   // OTP get karo
   async getOtp(key: string): Promise<string | null> {
     return await this.client.get(`otp:${key}`);
+  }
+
+  async consumeOtp(key: string, code: string): Promise<boolean> {
+    const result = await this.client.eval(
+      "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+      1, `otp:${key}`, code);
+    return result === 1;
   }
 
   // OTP delete karo -- use hone ke baad

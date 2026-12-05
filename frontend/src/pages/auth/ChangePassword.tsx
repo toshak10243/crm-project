@@ -1,3 +1,4 @@
+import { useAuthStore } from '../../store/auth.store';
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CrmLayout } from '../../components/layout/CrmLayout';
@@ -74,6 +75,7 @@ const ChangePassword = () => {
       setConfirmPassword('');
 
       setTimeout(() => {
+        useAuthStore.getState().logout();
         navigate('/login');
       }, 1500);
     } catch (err: any) {

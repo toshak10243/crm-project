@@ -1,7 +1,19 @@
 // App ki saari environment variables yahan se aati hain
 // Direct process.env use karne ki jagah ye config use karo everywhere
 
-export default () => ({
+export default () => {
+  if (process.env.NODE_ENV === 'production') {
+    for (const key of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'MASTER_DB_PASSWORD', 'FRONTEND_URL', 'INTEGRATION_ENCRYPTION_KEY']) {
+      const value = process.env[key];
+      if (!value || (key.includes('SECRET') && (value.length < 32 || value.includes('change-in-production')))) {
+        throw new Error(`A secure ${key} is required in production`);
+      }
+    }
+    if (process.env.JWT_ACCESS_SECRET === process.env.JWT_REFRESH_SECRET) throw new Error('JWT secrets must differ');
+    if (!process.env.FRONTEND_URL.startsWith('https://')) throw new Error('Production FRONTEND_URL must use HTTPS');
+    if (!/^[a-f0-9]{64}$/i.test(process.env.INTEGRATION_ENCRYPTION_KEY)) throw new Error('Integration encryption key must be 32 bytes in hex');
+  }
+  return ({
   port: parseInt(process.env.PORT, 10) || 3001,
 
   masterDb: {
@@ -43,7 +55,7 @@ export default () => ({
 
   superAdmin: {
     email: process.env.SUPER_ADMIN_EMAIL || 'superadmin@crm.com',
-    password: process.env.SUPER_ADMIN_PASSWORD || 'SuperAdmin@123',
+    password: process.env.SUPER_ADMIN_PASSWORD || '',
   },
 
   // Humari company details -- Invoice mein aayega
@@ -57,3 +69,4 @@ export default () => ({
     logo: process.env.CRM_COMPANY_LOGO || 'uploads/logo.png',
   },
 });
+};

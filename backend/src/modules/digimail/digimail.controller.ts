@@ -6,7 +6,6 @@ import {
   Query,
   Param,
   UseGuards,
-  Req,
   Res,
 } from '@nestjs/common';
 import { DigimailService } from './digimail.service';
@@ -14,7 +13,7 @@ import { JwtGuard } from '../../common/guards/jwt.guard';
 import { CurrentDb } from '../../common/decorators/current-db.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Pool } from 'pg';
-import { Request, Response } from 'express';
+import { Response } from 'express';
 
 // Transparent 1x1 GIF base64
 const TRACKING_PIXEL_GIF = Buffer.from(

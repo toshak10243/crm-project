@@ -1,0 +1,5 @@
+.tmp-review/
+.backups/
+frontend-lint-results.json
+.env
+*.log

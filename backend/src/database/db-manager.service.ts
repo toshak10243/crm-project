@@ -1,13 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Pool } from 'pg';
-import * as fs from 'fs';
-import * as path from 'path';
+import { migrateTenant } from './tenant-migrations';
 
 // Ye service naya client database banati hai
 // Jab Super Admin naya company create karta hai tab ye call hoti hai
 
 @Injectable()
-export class DbManagerService {
+export class DbManagerService implements OnModuleDestroy {
+  async onModuleDestroy() { await this.masterPool.end(); }
   // Master database ka pool — sirf DB create karne ke liye
   private masterPool: Pool;
 
@@ -29,6 +29,7 @@ export class DbManagerService {
 
   // Naya tenant database banao aur tables provision karo
   async provisionClientDatabase(dbName: string): Promise<void> {
+    if (!/^crm_client_[a-z0-9_]+$/.test(dbName)) throw new Error('Invalid tenant database name');
     // Step 1 — Database banao
     // Note: CREATE DATABASE transaction ke andar nahi hoti
     // Is liye directly masterPool se run karo
@@ -50,18 +51,7 @@ export class DbManagerService {
 
     try {
       // Step 3 — SQL schema file padho aur run karo
-      const schemaPath = path.join(
-        process.cwd(),
-        'src',
-        'sql',
-        'tenant',
-        '001_tenant_schema.sql',
-      );
-
-      const schemaSql = fs.readFileSync(schemaPath, 'utf8');
-
-      // Poora schema ek saath run karo
-      await clientPool.query(schemaSql);
+      await migrateTenant(clientPool);
 
       console.log(`Schema provisioned for database: ${dbName}`);
     } finally {

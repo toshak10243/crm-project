@@ -47,7 +47,7 @@ const SuperAdminLayout = ({ children, pendingCount = 0 }: SuperAdminLayoutProps)
   const handleLogout = () => { logout(); navigate('/super-admin/login'); };
   const currentPage = navItems.find((n) => n.path === location.pathname);
 
-  const SidebarContent = () => (
+  const sidebarContent = (
     <div className="flex flex-col h-full">
       <div className={`flex items-center border-b border-white/[0.06] ${collapsed ? 'justify-center px-4 py-5' : 'gap-3 px-5 py-5'}`}>
 <div className={`flex-shrink-0 ${collapsed ? 'w-9 h-9' : 'w-10 h-10'}`}>
@@ -146,7 +146,7 @@ const SuperAdminLayout = ({ children, pendingCount = 0 }: SuperAdminLayoutProps)
       {mobileOpen && <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 lg:hidden" onClick={() => setMobileOpen(false)} />}
 
       <aside className={`hidden lg:flex flex-col fixed top-0 left-0 h-full z-30 transition-all duration-300 ease-in-out bg-[#0f172a] ${collapsed ? 'w-[68px]' : 'w-[240px]'}`}>
-        <SidebarContent />
+        {sidebarContent}
         <button onClick={() => setCollapsed(!collapsed)}
           className="absolute -right-3 top-[72px] w-6 h-6 bg-white border border-slate-200 rounded-full flex items-center justify-center shadow-md hover:shadow-lg hover:border-blue-300 transition-all z-50">
           {collapsed ? <ChevronRight className="w-3.5 h-3.5 text-slate-500" /> : <ChevronLeft className="w-3.5 h-3.5 text-slate-500" />}
@@ -157,7 +157,7 @@ const SuperAdminLayout = ({ children, pendingCount = 0 }: SuperAdminLayoutProps)
         <button onClick={() => setMobileOpen(false)} className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors">
           <X className="w-5 h-5" />
         </button>
-        <SidebarContent />
+        {sidebarContent}
       </aside>
 
       <div className={`flex-1 flex flex-col min-h-screen transition-all duration-300 ease-in-out ${collapsed ? 'lg:ml-[68px]' : 'lg:ml-[240px]'}`}>

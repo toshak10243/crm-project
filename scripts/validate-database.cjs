@@ -1,0 +1,98 @@
+// Isolated database check: creates and removes only its own uniquely named database.
+const path = require('path');
+const assert = require('assert/strict');
+const {Pool} = require('../backend/node_modules/pg');
+require('../backend/node_modules/dotenv').config({path:path.join(__dirname,'../backend/.env'),quiet:true});
+const {migrateTenant} = require('../backend/dist/database/tenant-migrations');
+const {FinanceService} = require('../backend/dist/modules/finance/finance.service');
+const {IntegrationsService} = require('../backend/dist/modules/integrations/integrations.service');
+const {DigimailService} = require('../backend/dist/modules/digimail/digimail.service');
+const {LeadsService} = require('../backend/dist/modules/leads/leads.service');
+
+async function main() {
+  const config={host:process.env.MASTER_DB_HOST || 'localhost',port:Number(process.env.MASTER_DB_PORT || 5432),user:process.env.MASTER_DB_USER || 'postgres',password:process.env.MASTER_DB_PASSWORD,connectionTimeoutMillis:5000};
+  const name=`crm_client_validation_${Date.now()}`;
+  if(!/^crm_client_validation_\d+$/.test(name)) throw Error('Unsafe test database name');
+  const admin=new Pool({...config,database:process.env.MASTER_DB_NAME || 'crm_master'});
+  let pool;let created=false;
+  try {
+    await admin.query(`CREATE DATABASE "${name}"`);created=true;
+    pool=new Pool({...config,database:name,max:12});
+    await migrateTenant(pool);
+    const user=(await pool.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Review Admin','review@example.test','not-a-real-login','admin',false) RETURNING id")).rows[0].id;
+    await pool.query("INSERT INTO settings(key,value) VALUES('about_company',$1::jsonb)",[JSON.stringify({companyName:'Validation Company',addressLine1:'Validation address',email:'billing@example.test',state:'Rajasthan',gstin:'08ABCDE1234F1Z5'})]);
+    const lead=(await pool.query("INSERT INTO leads(name,assigned_to) VALUES('Preserve me',$1) RETURNING id",[user])).rows[0].id;
+    await migrateTenant(pool);
+    assert.equal((await pool.query('SELECT name FROM leads WHERE id=$1',[lead])).rows[0].name,'Preserve me');
+    console.log('PASS: fresh schema and repeat migration preserve customer data');
+    const agent=(await pool.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Test Agent','agent@example.test','unused','agent',false) RETURNING id")).rows[0].id;
+    await pool.query("INSERT INTO settings(key,value) VALUES('auto_assign_leads','true')");
+    const leadsService=new LeadsService();
+    const createdLead=await leadsService.createLead(pool,{first_name:'Auto Assigned',phone:'9000000011',next_followup_date:'2026-12-08'},user);
+    assert.equal((await pool.query('SELECT assigned_to FROM leads WHERE id=$1',[createdLead.id])).rows[0].assigned_to,agent);
+    assert.equal((await pool.query('SELECT assigned_to FROM tasks WHERE entity_id=$1',[createdLead.id])).rows[0].assigned_to,agent);
+    await assert.rejects(()=>leadsService.assertLeadAccess(pool,lead,{id:agent,role:'agent'}));
+    await leadsService.assertLeadAccess(pool,createdLead.id,{id:agent,role:'agent'});
+    console.log('PASS: automatic lead assignment, follow-up task ownership and record access');
+    const service=new FinanceService({getMasterPool:()=>admin},{getPool:()=>pool});
+    const data={title:'Services',client_name:'Test buyer',items:[{name:'Service',qty:1,rate:1000,tax_pct:18}],discount_amount:100,gst_type:'igst'};
+    const invoices=await Promise.all(Array.from({length:8},()=>service.createInvoice(pool,user,data)));
+    assert.equal(new Set(invoices.map(i=>i.invoice_number)).size,8);
+    assert.equal(Number(invoices[0].total_amount),1062);
+    console.log('PASS: concurrent invoice numbering and discount-before-tax totals');
+    const invoice=invoices[0];
+    await assert.rejects(()=>service.recordInvoicePayment(pool,invoice.id,{amount:-50,payment_mode:'upi',idempotency_key:require('crypto').randomUUID()},user));
+    const key=require('crypto').randomUUID();
+    const payment={amount:500,payment_mode:'upi',idempotency_key:key};
+    await Promise.all([service.recordInvoicePayment(pool,invoice.id,payment,user),service.recordInvoicePayment(pool,invoice.id,payment,user)]);
+    assert.equal(Number((await pool.query('SELECT paid_amount FROM invoices WHERE id=$1',[invoice.id])).rows[0].paid_amount),500);
+    assert.equal((await pool.query('SELECT COUNT(*)::int AS count FROM payments WHERE invoice_id=$1',[invoice.id])).rows[0].count,1);
+    const payments=await Promise.allSettled([500,500].map(amount=>service.recordInvoicePayment(pool,invoice.id,{amount,payment_mode:'upi',idempotency_key:require('crypto').randomUUID()},user)));
+    assert.equal(payments.filter(p=>p.status==='fulfilled').length,1);
+    console.log('PASS: negative payment rejection, duplicate retry and concurrent balance protection');
+    const quotation=await service.createQuotation(pool,user,{client_name:'Test buyer',items:data.items,gst_type:'igst',discount_type:'percentage',discount_value:10,status:'sent'});
+    const conversion=await service.convertQuotationToInvoice(pool,user,quotation.id);
+    const stored=(await pool.query('SELECT * FROM invoices WHERE id=$1',[conversion.invoice.id])).rows[0];
+    assert.equal(stored.gst_type,'igst');assert.equal(stored.seller_snapshot.companyName,'Validation Company');
+    await pool.query("UPDATE settings SET value=jsonb_set(value,'{companyName}','\"Changed Company\"') WHERE key='about_company'");
+    assert.equal((await pool.query('SELECT seller_snapshot FROM invoices WHERE id=$1',[stored.id])).rows[0].seller_snapshot.companyName,'Validation Company');
+    console.log('PASS: quotation conversion preserves GST and original seller snapshot');
+    process.env.INTEGRATION_ENCRYPTION_KEY=require('crypto').randomBytes(32).toString('hex');
+    const integrations=new IntegrationsService();
+    await integrations.save(pool,'aisensy',{enabled:true,config:{apiKey:'test-secret-only',campaignName:'test-campaign'}});
+    const masked=await integrations.get(pool,'aisensy');assert.equal(masked.config.apiKey,'');assert.ok(masked.configuredSecrets.includes('apiKey'));
+    assert.equal((await integrations.get(pool,'aisensy',true)).config.apiKey,'test-secret-only');
+    await integrations.save(pool,'aisensy',{enabled:true,config:{apiKey:'',campaignName:'updated'}});
+    assert.equal((await integrations.get(pool,'aisensy',true)).config.apiKey,'test-secret-only');
+    console.log('PASS: encrypted per-tenant credentials, masked reads and preserved secrets');
+    const {MetaLeadsWorker}=require('../backend/dist/modules/integrations/meta-leads.controller');
+    let retrievals=0;
+    const ads=new MetaLeadsWorker({}, {}, {get:async()=>({enabled:true}),fetchMetaLead:async()=>{retrievals++;return {form_id:'42',field_data:[{name:'full_name',values:['Form Contact']},{name:'phone_number',values:['+919000009999']},{name:'email',values:['form@example.test']}]};}},leadsService);
+    await pool.query("INSERT INTO integration_events(provider,external_id,payload) VALUES('meta_ads','123456','{}')");
+    await Promise.all([ads.process(pool),ads.process(pool)]);
+    await ads.process(pool);
+    assert.equal(retrievals,1);
+    assert.equal((await pool.query("SELECT status FROM integration_events WHERE external_id='123456'")).rows[0].status,'completed');
+    assert.equal((await pool.query("SELECT COUNT(*)::int AS n FROM leads WHERE custom_data->>'meta_lead_id'='123456'")).rows[0].n,1);
+    console.log('PASS: concurrent Meta Lead Ads workers import a fake form event exactly once');
+
+    const campaign=(await pool.query("INSERT INTO digimail_campaigns(name,subject,html_content,total_recipients,status) VALUES('Outbox check','Test','<p>Test</p>',2,'queued') RETURNING id")).rows[0].id;
+    for(let index=0;index<2;index++)await pool.query("INSERT INTO mail_outbox(campaign_id,recipient,subject,html,tracking_token) VALUES($1,$2::jsonb,'Test','<p>Test</p>',$3)",[campaign,JSON.stringify({name:'Fake recipient',email:`fake${index}@example.test`}),require('crypto').randomBytes(24).toString('hex')]);
+    let sends=0;
+    const worker=new DigimailService({}, {}, {smtp:async()=>({from:{name:'Test',address:'test@example.test'},transporter:{sendMail:async()=>{sends++;return {accepted:['fake@example.test']};},close:()=>{}}})});
+    await Promise.all([worker.processTenantOutbox(pool),worker.processTenantOutbox(pool)]);
+    assert.equal(sends,2);assert.equal((await pool.query('SELECT status FROM digimail_campaigns WHERE id=$1',[campaign])).rows[0].status,'completed');
+    await worker.processTenantOutbox(pool);assert.equal(sends,2);
+    const interrupted=(await pool.query("INSERT INTO digimail_campaigns(name,subject,html_content,status) VALUES('Interrupted','Test','Test','processing') RETURNING id")).rows[0].id;
+    await pool.query("INSERT INTO mail_outbox(campaign_id,recipient,subject,html,tracking_token,status,locked_at) VALUES($1,'{}','Test','Test',$2,'processing',NOW()-INTERVAL '20 minutes')",[interrupted,require('crypto').randomBytes(24).toString('hex')]);
+    await worker.processTenantOutbox(pool);assert.equal(sends,2);
+    assert.equal((await pool.query('SELECT status FROM digimail_campaigns WHERE id=$1',[interrupted])).rows[0].status,'needs_review');
+    console.log('PASS: concurrent durable mail workers send each fake job once; interrupted delivery is flagged without duplicate sends');
+  } finally {
+    if(pool)await pool.end();
+    if(created)await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+    await admin.end();
+    if(created)console.log('Temporary validation database removed');
+  }
+}
+main().catch(error=>{console.error('VALIDATION FAILED:',error.message);process.exitCode=1;});

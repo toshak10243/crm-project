@@ -1,3 +1,4 @@
+import { DbManagerService } from '../../database/db-manager.service';
 import {
   Injectable,
   CanActivate,
@@ -11,7 +12,7 @@ import * as jwt from 'jsonwebtoken';
 // /api/super-admin/* routes pe ye guard lagta hai
 @Injectable()
 export class SuperAdminGuard implements CanActivate {
-  constructor(private configService: ConfigService) {}
+  constructor(private configService: ConfigService, private db: DbManagerService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
@@ -32,6 +33,8 @@ export class SuperAdminGuard implements CanActivate {
         throw new UnauthorizedException('Super Admin access required');
       }
 
+      const result = await this.db.getMasterPool().query('SELECT session_version FROM super_admins WHERE id=$1 AND is_active=true', [payload.sub]);
+      if (!result.rowCount || result.rows[0].session_version !== (payload.version ?? -1)) throw new UnauthorizedException('Session revoked');
       // Super admin info request mein daalo
       request.user = {
         id: payload.sub,
@@ -40,7 +43,7 @@ export class SuperAdminGuard implements CanActivate {
       };
 
       return true;
-    } catch (error) {
+    } catch {
       throw new UnauthorizedException('Invalid or expired token');
     }
   }

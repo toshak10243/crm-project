@@ -40,16 +40,4 @@ ALTER TABLE leads ADD COLUMN IF NOT EXISTS followup_time_from TIME;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS followup_time_to TIME;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS followup_remark TEXT;
 
--- Seed default branch & campaign if empty
-INSERT INTO branches (name, code, city) VALUES 
-  ('Main Branch', 'HQ-01', 'Mumbai'),
-  ('Delhi Branch', 'DEL-01', 'Delhi'),
-  ('Bengaluru Branch', 'BLR-01', 'Bengaluru')
-ON CONFLICT DO NOTHING;
-
-INSERT INTO campaigns (name) VALUES 
-  ('Google Search Campaign'),
-  ('Meta Ads Campaign'),
-  ('Direct Referral')
-ON CONFLICT DO NOTHING;
-
+INSERT INTO branches(name,code) SELECT 'Main Branch','HQ' WHERE NOT EXISTS (SELECT 1 FROM branches);

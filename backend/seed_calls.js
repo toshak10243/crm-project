@@ -1,9 +1,10 @@
+require('dotenv').config();
 const { Client } = require('pg');
 
 async function seedCalls() {
   for (const db of ['crm_tenant_apex', 'crm_client_sharma_traders']) {
     try {
-      const c = new Client({ connectionString: 'postgresql://postgres:Root%40123@localhost:5432/' + db });
+      const c = new Client({ host:process.env.MASTER_DB_HOST || 'localhost',port:Number(process.env.MASTER_DB_PORT || 5432),user:process.env.MASTER_DB_USER,password:process.env.MASTER_DB_PASSWORD,database:db });
       await c.connect();
 
       const leads = await c.query('SELECT id, name, phone FROM leads LIMIT 5');

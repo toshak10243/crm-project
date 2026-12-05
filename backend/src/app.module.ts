@@ -1,3 +1,7 @@
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { APP_GUARD } from '@nestjs/core';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { HealthController } from './health.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -17,12 +21,16 @@ import { DigimailModule } from './modules/digimail/digimail.module';
 import { FinanceModule } from './modules/finance/finance.module';
 
 @Module({
+  controllers: [HealthController],
+  providers: [{provide: APP_GUARD,useClass:ThrottlerGuard}],
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
       load: [envConfig],
     }),
     ScheduleModule.forRoot(),
+    ThrottlerModule.forRoot([{ttl:60000,limit:120}]),
+    IntegrationsModule,
     DatabaseModule,
     SuperAdminModule,
     AuthModule,

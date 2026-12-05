@@ -4,9 +4,9 @@ import { Pool } from 'pg';
 @Injectable()
 export class WorkReportService {
   // 1. Get Managers & Sales Reps
-  async getManagers(pool: Pool) {
+  async getManagers(pool: Pool, userId?: string) {
     const res = await pool.query(
-      `SELECT id, name, email, role FROM users WHERE is_active = true ORDER BY name ASC`,
+      `SELECT id, name, email, role FROM users WHERE is_active = true AND ($1::uuid IS NULL OR id=$1) ORDER BY name ASC`, [userId || null],
     );
     return res.rows;
   }
@@ -46,21 +46,21 @@ export class WorkReportService {
 
     // 1. Status Breakdown (LEAD STATUS & COUNT)
     const statusQuery = `
-      SELECT 
+      SELECT
         s.id AS status_id,
         s.name AS status_name,
         s.color AS status_color,
         COUNT(l.id)::int AS count
       FROM lead_statuses s
-      LEFT JOIN leads l ON l.status_id = s.id 
-        ${managerId ? `AND l.assigned_to = '${managerId}'` : ''} 
-        ${date ? `AND DATE(l.created_at) = '${date}'` : ''} 
+      LEFT JOIN leads l ON l.status_id = s.id
+        AND ($1::uuid IS NULL OR l.assigned_to=$1)
+        AND ($2::date IS NULL OR DATE(l.created_at)=$2)
         AND l.is_deleted = false
       GROUP BY s.id, s.name, s.color, s.sort_order
       HAVING COUNT(l.id) > 0
       ORDER BY s.sort_order ASC, s.name ASC
     `;
-    const statusRes = await pool.query(statusQuery);
+    const statusRes = await pool.query(statusQuery,[managerId || null,date || null]);
 
     // Total Count
     const totalCountQuery = `
@@ -74,7 +74,7 @@ export class WorkReportService {
     // 2. High-Level Performance KPI Metrics
     // Conversions: Statuses like 'DEAL CLOSED CLIENT ACHIEVED' or converted_at
     const conversionQuery = `
-      SELECT 
+      SELECT
         COUNT(l.id) FILTER (WHERE s.name ILIKE '%DEAL%' OR s.name ILIKE '%CLOSED%' OR s.name ILIKE '%WON%')::int AS converted_leads,
         COUNT(l.id) FILTER (WHERE s.name ILIKE '%LOST%' OR s.name ILIKE '%NO REQUIREMENT%')::int AS lost_leads,
         COUNT(l.id) FILTER (WHERE s.name ILIKE '%FOLLOW%' OR s.name ILIKE '%DEMO%' OR s.name ILIKE '%INTERESTED%')::int AS active_leads,
@@ -94,20 +94,20 @@ export class WorkReportService {
     };
 
     // Conversion Rate %
-    const conversionRate = totalLeads > 0 
-      ? Math.round((kpis.converted_leads / totalLeads) * 100) 
+    const conversionRate = totalLeads > 0
+      ? Math.round((kpis.converted_leads / totalLeads) * 100)
       : 0;
 
     // 3. Telephony / IVR Calling Metrics
     const callStatsRes = await pool.query(`
-      SELECT 
+      SELECT
         COUNT(id)::int AS total_calls,
         COALESCE(SUM(NULLIF(regexp_replace(call_duration, '[^0-9]', '', 'g'), '')::int), 0)::int AS total_duration_seconds,
         COUNT(id) FILTER (WHERE call_type = 'outgoing')::int AS outgoing_calls,
         COUNT(id) FILTER (WHERE call_type = 'incoming')::int AS incoming_calls,
         COUNT(id) FILTER (WHERE NULLIF(regexp_replace(call_duration, '[^0-9]', '', 'g'), '')::int > 0)::int AS connected_calls
-      FROM ivr_calls
-    `);
+      FROM ivr_calls WHERE ($1::uuid IS NULL OR lead_id IN (SELECT id FROM leads WHERE assigned_to=$1))
+    `,[managerId || null]);
     const callStats = callStatsRes.rows[0] || {
       total_calls: 0,
       total_duration_seconds: 0,
@@ -124,7 +124,7 @@ export class WorkReportService {
 
     // 4. Source / Lead From Distribution (Where leads are coming from)
     const sourceBreakdownRes = await pool.query(`
-      SELECT 
+      SELECT
         COALESCE(NULLIF(l.lead_from, ''), 'Direct / Other') AS source_name,
         COUNT(l.id)::int AS count
       FROM leads l
@@ -136,19 +136,19 @@ export class WorkReportService {
 
     // 5. Daily Lead Trend (Last 7 Days) for Charting
     const trendRes = await pool.query(`
-      SELECT 
+      SELECT
         TO_CHAR(d.day, 'DD Mon') AS day_label,
         COUNT(l.id)::int AS count
       FROM generate_series(CURRENT_DATE - INTERVAL '6 days', CURRENT_DATE, '1 day'::interval) d(day)
-      LEFT JOIN leads l ON DATE(l.created_at) = DATE(d.day) AND l.is_deleted = false ${managerId ? `AND l.assigned_to = '${managerId}'` : ''}
+      LEFT JOIN leads l ON DATE(l.created_at) = DATE(d.day) AND l.is_deleted = false AND ($1::uuid IS NULL OR l.assigned_to=$1)
       GROUP BY d.day
       ORDER BY d.day ASC
-    `);
+    `,[managerId || null]);
 
     // 6. Lead Details Table (FIRST NAME, LEAD STATUS, REMARK, PHONE, CITY, CREATED AT, FOLLOWUP)
     const offset = (page - 1) * limit;
     const leadsDetailQuery = `
-      SELECT 
+      SELECT
         l.id,
         COALESCE(NULLIF(l.first_name, ''), l.name) AS first_name,
         l.last_name,

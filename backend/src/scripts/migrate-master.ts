@@ -35,6 +35,8 @@ async function migrateMaster() {
 
     console.log('Running master schema migration...');
     await pool.query(sql);
+    const extra = fs.readdirSync(path.dirname(sqlPath)).filter(file => file.endsWith('.sql') && file !== '001_master_schema.sql').sort();
+    for (const file of extra) await pool.query(fs.readFileSync(path.join(path.dirname(sqlPath),file),'utf8'));
 
     console.log('Master migration completed successfully!');
   } catch (error: any) {

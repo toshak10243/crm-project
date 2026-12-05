@@ -94,30 +94,14 @@ async login(dto: SuperAdminLoginDto) {
         .update(refreshToken)
         .digest('hex');
 
-      const tokenResult = await pool.query(
-        `SELECT * FROM super_admin_tokens 
-         WHERE super_admin_id = $1 
-         AND token_hash = $2 
-         AND expires_at > NOW()`,
-        [payload.sub, tokenHash],
-      );
-
-      if (tokenResult.rows.length === 0) {
-        throw new UnauthorizedException('Invalid or expired refresh token');
-      }
-
-      // Old token delete karo -- one time use
-      await pool.query(
-        `DELETE FROM super_admin_tokens WHERE token_hash = $1`,
-        [tokenHash],
-      );
-
+      const tokenResult = await pool.query(`DELETE FROM super_admin_tokens WHERE super_admin_id=$1 AND token_hash=$2 AND expires_at>NOW() RETURNING id`,[payload.sub,tokenHash]);
+      if (!tokenResult.rowCount) throw new UnauthorizedException('Invalid or expired refresh token');
       const adminResult = await pool.query(
         `SELECT * FROM super_admins WHERE id = $1 AND is_active = true`,
         [payload.sub],
       );
 
-      if (adminResult.rows.length === 0) {
+      if (adminResult.rows.length === 0 || adminResult.rows[0].session_version !== (payload.version ?? -1)) {
         throw new UnauthorizedException('Super Admin not found or inactive');
       }
 
@@ -127,7 +111,7 @@ async login(dto: SuperAdminLoginDto) {
       );
 
       return tokens;
-    } catch (error) {
+    } catch {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
   }
@@ -459,7 +443,7 @@ async login(dto: SuperAdminLoginDto) {
         const fs = await import('fs/promises');
 
         await fs.unlink(row.pdf_path);
-      } catch (error) {
+      } catch {
         // File already missing hai to company deletion fail mat karo
         console.warn(
           `Could not delete invoice PDF: ${row.pdf_path}`,
@@ -745,16 +729,18 @@ async getExpiringCompanies() {
     const accessSecret = this.configService.get<string>('jwt.accessSecret');
     const refreshSecret = this.configService.get<string>('jwt.refreshSecret');
 
+    const versionRes = await this.dbManager.getMasterPool().query('SELECT session_version FROM super_admins WHERE id=$1',[superAdminId]);
+    const accountVersion = versionRes.rows[0].session_version;
     const accessToken = jwt.sign(
-      { sub: superAdminId, email, type: 'super_admin' },
+      { version: accountVersion, sub: superAdminId, email, type: 'super_admin' },
       accessSecret,
-      { expiresIn: '15m' },
+      { expiresIn: '15m', jwtid: crypto.randomUUID() },
     );
 
     const refreshToken = jwt.sign(
-      { sub: superAdminId, email, type: 'super_admin_refresh' },
+      { version: accountVersion, sub: superAdminId, email, type: 'super_admin_refresh' },
       refreshSecret,
-      { expiresIn: '30d' },
+      { expiresIn: '30d', jwtid: crypto.randomUUID() },
     );
 
     const tokenHash = crypto
@@ -777,7 +763,7 @@ async getExpiringCompanies() {
       'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#$!';
     let password = '';
     for (let i = 0; i < 12; i++) {
-      password += chars.charAt(Math.floor(Math.random() * chars.length));
+      password += chars.charAt(crypto.randomInt(chars.length));
     }
     return password;
   }
@@ -952,7 +938,7 @@ async forcePasswordReset(companyId: string, userId: string) {
 
   // Password update karo
   await tenantPool.query(
-    `UPDATE users SET password_hash = $1, must_change_password = true, updated_at = NOW() WHERE id = $2`,
+    `UPDATE users SET password_hash = $1, must_change_password = true, session_version=session_version+1, updated_at = NOW() WHERE id = $2`,
     [hashedPassword, userId],
   );
 
@@ -1142,7 +1128,7 @@ async sendTemplateEmail(companyId: string, templateKey: string, extraData?: Reco
   
   const template = templateResult.rows[0];
   const companyData = await this.getCompanyTemplateData(companyId);
-  const data = { ...companyData, ...(extraData || {}) };
+  const data = { ...companyData, ...extraData };
   
   const subject = this.fillTemplate(template.subject, data);
   const body = this.fillTemplate(template.body || '', data);
@@ -1481,7 +1467,6 @@ async getSystemHealth() {
   const usedMem = totalMem - freeMem;
 
   // CPU check
-  const cpuUsage = process.cpuUsage();
 
   // Uptime
   const uptimeSeconds = process.uptime();
@@ -1755,6 +1740,7 @@ async logoutAllSessions(superAdminId: string) {
     `DELETE FROM super_admin_tokens WHERE super_admin_id = $1`,
     [superAdminId]
   );
+  await pool.query('UPDATE super_admins SET session_version=session_version+1 WHERE id=$1',[superAdminId]);
   return { message: 'All sessions logged out' };
 }
 

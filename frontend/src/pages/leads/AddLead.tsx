@@ -41,7 +41,7 @@ const AddLeadPage: React.FC = () => {
     photo_url: '',
   };
 
-  const [formData, setFormData] = useState(initialForm);
+  const [storedFormData, setFormData] = useState(initialForm);
   const [photoPreview, setPhotoPreview] = useState<string>('');
   const [rawImage, setRawImage] = useState<string>('');
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
@@ -81,24 +81,8 @@ const AddLeadPage: React.FC = () => {
   const leadSources = optionsData?.leadSources || [];
   const customFields: any[] = optionsData?.customFields || [];
 
-  // Initialize custom fields default values when loaded
-  useEffect(() => {
-    if (customFields.length > 0) {
-      setFormData((prev) => {
-        const nextCustom: Record<string, any> = { ...prev.custom_data };
-        customFields.forEach((f) => {
-          if (nextCustom[f.name] === undefined) {
-            if (f.input_type === 'checkbox' && Array.isArray(f.options) && f.options.length > 0) {
-              nextCustom[f.name] = f.default_value ? [f.default_value] : [];
-            } else {
-              nextCustom[f.name] = f.default_value || '';
-            }
-          }
-        });
-        return { ...prev, custom_data: nextCustom };
-      });
-    }
-  }, [optionsData?.customFields]);
+  const defaults = Object.fromEntries(customFields.map(field => [field.name, field.input_type === 'checkbox' && field.options?.length ? (field.default_value ? [field.default_value] : []) : field.default_value || '']));
+  const formData = { ...storedFormData, custom_data: { ...defaults, ...storedFormData.custom_data } };
 
   // Filter countries for search
   const filteredCountries = COUNTRIES.filter(
@@ -231,16 +215,14 @@ const AddLeadPage: React.FC = () => {
     };
   }, [isCropModalOpen, rawImage, cropZoom, cropPan, cropRotation]);
 
-  const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
+  const [duplicateResult, setDuplicateWarning] = useState<string | null>(null);
+  const duplicateWarning = formData.phone.replace(/\D/g, '').length >= 5 ? duplicateResult : null;
   const [checkingDuplicate, setCheckingDuplicate] = useState(false);
 
   // Debounced check for duplicate phone number
   useEffect(() => {
     const rawDigits = formData.phone.replace(/\D/g, '');
-    if (rawDigits.length < 5) {
-      setDuplicateWarning(null);
-      return;
-    }
+    if (rawDigits.length < 5) return;
 
     const timer = setTimeout(async () => {
       try {
@@ -257,7 +239,7 @@ const AddLeadPage: React.FC = () => {
         } else {
           setDuplicateWarning(null);
         }
-      } catch (e) {
+      } catch {
         // ignore check errors
       } finally {
         setCheckingDuplicate(false);

@@ -68,10 +68,10 @@ interface Quotation {
 const DEFAULT_TERMS = `1. Validity: This quotation is valid until the date specified above.
 2. Payment Terms: 50% advance upon confirmation, 50% on project delivery/milestone.
 3. Taxes: GST as applicable as per Government of India regulations.
-4. Support: Includes standard onboarding and technical support by DigiInk Solutions.`;
+4. Support: Includes standard onboarding and technical support by your account team.`;
 
 const DEFAULT_PAYMENT_METHOD = 'Bank transfer (NEFT / RTGS / IMPS) / UPI';
-const DEFAULT_NOTES = 'Thank you for choosing DigiInk Solutions for your marketing needs. We look forward to working with you.';
+const DEFAULT_NOTES = 'Thank you for considering our proposal. We look forward to working with you.';
 
 const getDefaultDueDateFormatted = () => {
   const d = new Date();
@@ -102,7 +102,7 @@ const QuotationsPage: React.FC = () => {
   const [formQuoteNumber, setFormQuoteNumber] = useState('');
   const [selectedLeadId, setSelectedLeadId] = useState('');
   const [formClientName, setFormClientName] = useState('');
-  const [formPreparedBy, setFormPreparedBy] = useState('DigiInk Solutions');
+  const [formPreparedBy, setFormPreparedBy] = useState('');
   const [formQuotationDate, setFormQuotationDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [formValidUntil, setFormValidUntil] = useState(() => {
     const d = new Date();
@@ -277,12 +277,7 @@ const QuotationsPage: React.FC = () => {
       subtotal += q * r;
     });
 
-    let discountAmount = 0;
-    if (formDiscountType === 'percentage') {
-      discountAmount = (subtotal * (Number(formDiscountValue) || 0)) / 100;
-    } else {
-      discountAmount = Number(formDiscountValue) || 0;
-    }
+    const discountAmount = formDiscountType === 'percentage' ? (subtotal * (Number(formDiscountValue) || 0)) / 100 : Number(formDiscountValue) || 0;
 
     const taxableAmount = Math.max(0, subtotal - discountAmount);
     const effectiveGstRate = formGstApplication === 'none' ? 0 : Number(formGstRate) || 0;
@@ -317,7 +312,7 @@ const QuotationsPage: React.FC = () => {
     const nextNum = (quotesData?.metrics?.total_quotes || 0) + 1;
     setFormQuoteNumber(`DIGI-Q-${year}-${String(nextNum).padStart(4, '0')}`);
     setFormClientName('');
-    setFormPreparedBy('DigiInk Solutions');
+    setFormPreparedBy('');
     setFormQuotationDate(new Date().toISOString().split('T')[0]);
     const d = new Date();
     d.setDate(d.getDate() + 15);
@@ -393,12 +388,12 @@ const QuotationsPage: React.FC = () => {
         client_phone: formClientPhone.trim() || undefined,
         client_address: formClientAddress.trim() || undefined,
         client_gstin: formClientGstin.trim() || undefined,
-        prepared_by: formPreparedBy.trim() || 'DigiInk Solutions',
-        place_of_supply: formPlaceOfSupply.trim() || 'Rajasthan',
+        prepared_by: formPreparedBy.trim() || undefined,
+        place_of_supply: formPlaceOfSupply.trim() || undefined,
         quotation_date: formQuotationDate,
         valid_until: formValidUntil,
         sections: formSections,
-        items: formItems,
+        items: formItems.map(item=>({...item,tax_pct:formGstApplication==='none'?0:Number(formGstRate)})),
         discount_type: formDiscountType,
         discount_value: formDiscountValue,
         gst_type: formGstApplication,
@@ -1141,7 +1136,7 @@ const QuotationsPage: React.FC = () => {
                     rows={3}
                     value={formNotes}
                     onChange={(e) => setFormNotes(e.target.value)}
-                    placeholder="e.g. Thank you for choosing DigiInk Solutions for your marketing needs."
+                    placeholder="e.g. Thank you for considering our proposal."
                     className="w-full p-3 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#003884] leading-relaxed"
                   />
                 </div>

@@ -1,3 +1,5 @@
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { isOwner } from '../../common/security/access-policy';
 import {
   Controller,
   Get,
@@ -18,6 +20,7 @@ export class WorkReportController {
   @Get()
   async getIndexReport(
     @CurrentDb() dbPool: Pool,
+    @CurrentUser() user: any,
     @Query('date') date?: string,
     @Query('managerId') managerId?: string,
     @Query('page') page: string = '1',
@@ -26,7 +29,7 @@ export class WorkReportController {
     const data = await this.workReportService.getReportData(
       dbPool,
       date,
-      managerId,
+      isOwner(user) ? managerId : user.id,
       parseInt(page, 10),
       parseInt(limit, 10),
     );
@@ -35,8 +38,8 @@ export class WorkReportController {
 
   // 1. GET /api/work-report/managers - List all managers & sales reps
   @Get('managers')
-  async getManagers(@CurrentDb() dbPool: Pool) {
-    const data = await this.workReportService.getManagers(dbPool);
+  async getManagers(@CurrentDb() dbPool: Pool, @CurrentUser() user: any) {
+    const data = await this.workReportService.getManagers(dbPool, isOwner(user) ? undefined : user.id);
     return { data, message: 'Managers fetched successfully' };
   }
 
@@ -44,6 +47,7 @@ export class WorkReportController {
   @Get('data')
   async getReportData(
     @CurrentDb() dbPool: Pool,
+    @CurrentUser() user: any,
     @Query('date') date?: string,
     @Query('managerId') managerId?: string,
     @Query('page') page: string = '1',
@@ -52,7 +56,7 @@ export class WorkReportController {
     const data = await this.workReportService.getReportData(
       dbPool,
       date,
-      managerId,
+      isOwner(user) ? managerId : user.id,
       parseInt(page, 10),
       parseInt(limit, 10),
     );

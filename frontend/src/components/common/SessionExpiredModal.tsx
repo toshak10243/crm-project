@@ -63,10 +63,10 @@ export const SessionExpiredModal: React.FC<SessionExpiredModalProps> = ({
             </svg>
             <div>
               <p className="font-semibold text-amber-950">
-                Your session token has expired.
+                Please sign in again.
               </p>
               <p className="text-xs text-amber-800 mt-1">
-                Your 30-day security window or refresh cycle has ended. Please log in again to continue accessing your CRM securely.
+                Your saved session is no longer valid. Sign in again to continue accessing your CRM.
               </p>
             </div>
           </div>

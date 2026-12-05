@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import WhatsAppCampaignComposer from '../../components/settings/WhatsAppCampaignComposer';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { CrmLayout } from '../../components/layout/CrmLayout';
 import api from '../../lib/api';
@@ -20,7 +21,7 @@ const WaDaddyPage: React.FC<WaDaddyPageProps> = ({ view }) => {
   const [templateStatusFilter, setTemplateStatusFilter] = useState<'Approved' | 'Pending' | 'Rejected'>('Approved');
 
   // Chat selected contact
-  const [selectedChatContactId, setSelectedChatContactId] = useState<string>('');
+  const [chosenChatContactId, setSelectedChatContactId] = useState<string>('');
   const [chatInputText, setChatInputText] = useState<string>('');
 
   // 1. DATA QUERIES
@@ -70,6 +71,8 @@ const WaDaddyPage: React.FC<WaDaddyPageProps> = ({ view }) => {
     enabled: view === 'chat',
   });
 
+  const selectedChatContactId = chosenChatContactId || chatThreadsData?.[0]?.contact_id || '';
+
   // Active Chat Messages
   const { data: chatMessagesData } = useQuery({
     queryKey: ['wa-chat-messages', selectedChatContactId],
@@ -106,19 +109,13 @@ const WaDaddyPage: React.FC<WaDaddyPageProps> = ({ view }) => {
   const chatThreads: any[] = chatThreadsData || [];
   const activeMessages: any[] = chatMessagesData || [];
 
-  // Auto select first chat contact if not selected
-  React.useEffect(() => {
-    if (view === 'chat' && chatThreads.length > 0 && !selectedChatContactId) {
-      setSelectedChatContactId(chatThreads[0].contact_id);
-    }
-  }, [view, chatThreads, selectedChatContactId]);
-
   const activeContact = chatThreads.find((c) => c.contact_id === selectedChatContactId);
 
   return (
     <CrmLayout>
       <div className="w-full min-h-screen bg-slate-50 text-slate-800 pb-20">
-        <div className="w-full px-6 py-4 space-y-5">
+        <div className="w-full px-1 sm:px-4 py-4 space-y-5">
+          {view === 'campaigns' && <WhatsAppCampaignComposer campaigns={campaignsList} />}
           {/* ======================================================== */}
           {/* VIEW 1: CONTACTS (Screenshot 1 Matching)                 */}
           {/* ======================================================== */}

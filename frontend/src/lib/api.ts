@@ -1,126 +1,69 @@
-import axios from 'axios';
+import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { useAuthStore } from '../store/auth.store';
 
-// Custom event to trigger Session Expired Modal in UI
 export const SESSION_EXPIRED_EVENT = 'crm_session_expired';
-
 export const triggerSessionExpired = () => {
-  window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+  if (!/^\/(login|forgot-password|reset-password)(\/|$)/.test(window.location.pathname)) {
+    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+  }
 };
-
-// Axios instance -- base URL aur interceptors ke saath
-const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3001/api',
-  headers: {
-    'Content-Type': 'application/json',
-  },
+const baseURL = (import.meta.env.VITE_API_URL || 'http://localhost:3001/api').replace(/\/$/, '');
+const api = axios.create({ baseURL, headers: { 'Content-Type': 'application/json' } });
+type SessionRequest = InternalAxiosRequestConfig & { _retry?: boolean; _sessionToken?: string | null };
+api.interceptors.request.use(config => {
+  const request = config as SessionRequest;
+  const token = useAuthStore.getState().accessToken;
+  request._sessionToken = token;
+  if (token) request.headers.Authorization = `Bearer ${token}`;
+  else request.headers.delete('Authorization');
+  return request;
 });
 
-// Request interceptor -- har request mein JWT access token attach karo
-api.interceptors.request.use(
-  (config) => {
-    const token = useAuthStore.getState().accessToken;
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+// All failed requests in one session await the same single-use token rotation.
+let refreshing: { token: string; promise: Promise<string> } | null = null;
+async function refreshSession(refreshToken: string, isSuperAdmin: boolean): Promise<string> {
+  try {
+    const response = await axios.post(`${baseURL}${isSuperAdmin ? '/super-admin/auth/refresh' : '/auth/refresh'}`, { refreshToken });
+    const { accessToken, refreshToken: nextRefresh } = response.data?.data || {};
+    if (useAuthStore.getState().refreshToken !== refreshToken) throw new Error('Session changed while refreshing');
+    if (typeof accessToken !== 'string' || typeof nextRefresh !== 'string') throw new Error('Invalid refresh response');
+    useAuthStore.getState().setAuth({ accessToken, refreshToken: nextRefresh });
+    return accessToken;
+  } catch (error) {
+    // Network/server errors are recoverable; only rejected credentials end a session.
+    if (axios.isAxiosError(error) && [401, 403].includes(error.response?.status || 0)
+      && useAuthStore.getState().refreshToken === refreshToken) {
+      useAuthStore.getState().logout();
+      triggerSessionExpired();
     }
-    return config;
-  },
-  (error) => Promise.reject(error),
-);
-
-// Response interceptor:
-// 1. Agar 15-minute access token expire hua (401), toh silently refresh token use karke naya access token lo
-// 2. Refresh token 30 days valid rehta hai -- user 30 din tak seamlessly logged in rahega bina interruption ke
-// 3. Agar 30 days complete ho gaye (refresh token bhi expire/invalid hua), toh session expired popup show hoga aur logout hoga.
-let isRefreshing = false;
-let failedQueue: Array<{
-  resolve: (token: string | null) => void;
-  reject: (error: any) => void;
-}> = [];
-
-const processQueue = (error: any, token: string | null = null) => {
-  failedQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve(token);
-    }
-  });
-  failedQueue = [];
-};
-
-api.interceptors.response.use(
-  (response) => response,
-  async (error) => {
-    const originalRequest = error.config;
-
-    // Ignore 401 on login endpoints themselves so wrong credentials don't pop session expired modal
-    const isLoginEndpoint =
-      originalRequest?.url?.includes('/auth/login') ||
-      originalRequest?.url?.includes('/auth/unified-login') ||
-      originalRequest?.url?.includes('/super-admin/auth/login');
-
-    if (error.response?.status === 401 && !originalRequest._retry && !isLoginEndpoint) {
-      if (isRefreshing) {
-        // Refresh process already running -- wait in queue
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        })
-          .then((token) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`;
-            return api(originalRequest);
-          })
-          .catch((err) => Promise.reject(err));
-      }
-
-      originalRequest._retry = true;
-      isRefreshing = true;
-
-      const { refreshToken, setAuth, logout, isSuperAdmin } = useAuthStore.getState();
-
-      // Agar refresh token hi nahi hai, yaani user logged out hai
-      if (!refreshToken) {
-        logout();
-        triggerSessionExpired();
-        return Promise.reject(error);
-      }
-
-      try {
-        const refreshUrl = isSuperAdmin
-          ? '/super-admin/auth/refresh'
-          : '/auth/refresh';
-
-        const response = await axios.post(
-          `${import.meta.env.VITE_API_URL || 'http://localhost:3001/api'}${refreshUrl}`,
-          { refreshToken },
-        );
-
-        const newAccessToken = response.data?.data?.accessToken;
-        const newRefreshToken = response.data?.data?.refreshToken || refreshToken;
-
-        // Save updated tokens
-        setAuth({
-          accessToken: newAccessToken,
-          refreshToken: newRefreshToken,
-        });
-
-        processQueue(null, newAccessToken);
-
-        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
-        return api(originalRequest);
-      } catch (refreshError) {
-        // Refresh token bhi expire ho gaya (yaani 30 days complete ho gaye ya revoked)
-        processQueue(refreshError, null);
-        logout();
-        triggerSessionExpired();
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
-      }
-    }
-
-    return Promise.reject(error);
-  },
-);
-
+    throw error;
+  }
+}
+api.interceptors.response.use(response => response, async (error: AxiosError) => {
+  const request = error.config as SessionRequest | undefined;
+  const publicRequest = /\/auth\/(login|unified-login|refresh|forgot-password|reset-password|verify-otp)(\/|$)/.test(request?.url || '')
+    || /\/finance\/(quotations|invoices)\/public\//.test(request?.url || '');
+  if (!request || error.response?.status !== 401 || request._retry || publicRequest) throw error;
+  const session = useAuthStore.getState();
+  // Anonymous requests and late responses from a signed-out account must never
+  // open an expiry dialog or invalidate a newly signed-in account.
+  if (!session.accessToken || !request._sessionToken || request._sessionToken !== session.accessToken) throw error;
+  request._retry = true;
+  if (!session.refreshToken) {
+    session.logout();
+    triggerSessionExpired();
+    throw error;
+  }
+  const token = session.refreshToken;
+  if (!refreshing || refreshing.token !== token) {
+    const entry = { token, promise: refreshSession(token, session.isSuperAdmin) };
+    refreshing = entry;
+    // Attach cleanup without creating an unhandled rejected finally promise.
+    entry.promise.then(() => { if (refreshing === entry) refreshing = null; }, () => { if (refreshing === entry) refreshing = null; });
+  }
+  const accessToken = await refreshing.promise;
+  if (useAuthStore.getState().accessToken !== accessToken) throw error;
+  request.headers.Authorization = `Bearer ${accessToken}`;
+  return api(request);
+});
 export default api;

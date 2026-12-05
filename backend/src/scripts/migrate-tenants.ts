@@ -2,8 +2,7 @@
 // Command: pnpm run migrate:tenants
 
 import { Pool } from 'pg';
-import * as fs from 'fs';
-import * as path from 'path';
+import { migrateTenant } from '../database/tenant-migrations';
 import * as dotenv from 'dotenv';
 
 dotenv.config();
@@ -19,19 +18,12 @@ async function migrateAllTenants() {
 
   try {
     console.log('Fetching active client databases from crm_master...');
-    const res = await masterPool.query(`SELECT id, name, slug, db_name FROM companies WHERE status != 'deleted'`);
+    const res = await masterPool.query(`SELECT id, name, slug, db_name FROM companies `);
     const companies = res.rows;
 
     console.log(`Found ${companies.length} company databases to migrate.`);
 
-    const tenantSchemaPath = path.join(
-      process.cwd(),
-      'src',
-      'sql',
-      'tenant',
-      '001_tenant_schema.sql',
-    );
-    const tenantSql = fs.readFileSync(tenantSchemaPath, 'utf8');
+    let failed = 0;
 
     for (const company of companies) {
       console.log(`Migrating database for: ${company.name} (${company.db_name})...`);
@@ -45,15 +37,17 @@ async function migrateAllTenants() {
       });
 
       try {
-        await clientPool.query(tenantSql);
+        await migrateTenant(clientPool);
         console.log(` Successfully synced schema for ${company.db_name}`);
       } catch (clientErr: any) {
+        failed++;
         console.error(`❌ Failed migrating ${company.db_name}:`, clientErr.message);
       } finally {
         await clientPool.end();
       }
     }
 
+    if (failed) throw new Error(`${failed} tenant migrations failed`);
     console.log('All tenant database migrations completed successfully!');
   } catch (err: any) {
     console.error('Migration process failed:', err.message);

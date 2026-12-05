@@ -21,7 +21,7 @@ export class CreateUserDto {
   username?: string;
 
   @IsOptional()
-  @IsIn(['admin', 'manager', 'agent', 'sales_executive', 'extra_admin'], {
+  @IsIn(['admin', 'manager', 'agent', 'sales_executive', 'extra_admin', 'counselor', 'telecaller', 'accountant'], {
     message: 'Role must be admin, manager, agent, sales_executive or extra_admin',
   })
   role?: string;

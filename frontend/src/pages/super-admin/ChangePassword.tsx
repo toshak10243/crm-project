@@ -35,7 +35,7 @@ const SuperAdminChangePassword = () => {
 
   const changeMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.post('/auth/change-password', {
+      const res = await api.post('/super-admin/auth/change-password', {
         currentPassword: form.currentPassword,
         newPassword: form.newPassword,
         confirmPassword: form.confirmPassword,

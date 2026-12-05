@@ -20,15 +20,9 @@ const DeleteCompanyModal = ({
 }: DeleteCompanyModalProps) => {
   const [confirmation, setConfirmation] = useState('');
 
-  // Reset confirmation when modal opens/closes
-  useEffect(() => {
-    if (!isOpen) {
-      setConfirmation('');
-    }
-  }, [isOpen]);
-
   const handleClose = useCallback(() => {
     if (isDeleting) return;
+    setConfirmation('');
     onClose();
   }, [isDeleting, onClose]);
 

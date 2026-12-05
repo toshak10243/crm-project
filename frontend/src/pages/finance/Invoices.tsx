@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import BusinessDocument from '../../components/finance/BusinessDocument';
+import React, { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
@@ -26,6 +27,9 @@ interface Invoice {
   lead_city?: string;
   quotation_id?: string;
   quote_number?: string;
+  client_gstin?: string;
+  place_of_supply?: string;
+  gst_type?: string;
   title: string;
   client_name: string;
   client_email?: string;
@@ -49,6 +53,8 @@ interface Invoice {
 
 const InvoicesPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const paymentKey = useRef(crypto.randomUUID());
+  const { data: documentCompany } = useQuery({queryKey:['settings-about-company'],queryFn:async()=>(await api.get('/settings/about-company')).data.data});
 
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
@@ -60,6 +66,9 @@ const InvoicesPage: React.FC = () => {
   const [viewingInvoice, setViewingInvoice] = useState<Invoice | null>(null);
   const [paymentModalInvoice, setPaymentModalInvoice] = useState<Invoice | null>(null);
 
+  const [clientGstin,setClientGstin] = useState('');
+  const [supply,setSupply] = useState('');
+  const [gstType,setGstType] = useState('cgst_sgst');
   // Record Payment Form
   const [payAmount, setPayAmount] = useState(0);
   const [payMode, setPayMode] = useState('upi');
@@ -68,7 +77,7 @@ const InvoicesPage: React.FC = () => {
 
   // Create Invoice Form State
   const [selectedLeadId, setSelectedLeadId] = useState('');
-  const [formTitle, setFormTitle] = useState('Enterprise CRM Software Services Invoice');
+  const [formTitle, setFormTitle] = useState('Professional services');
   const [formClientName, setFormClientName] = useState('');
   const [formClientEmail, setFormClientEmail] = useState('');
   const [formClientPhone, setFormClientPhone] = useState('');
@@ -80,13 +89,13 @@ const InvoicesPage: React.FC = () => {
   });
   const [formItems, setFormItems] = useState<LineItem[]>([
     {
-      name: 'DigiInk CRM Subscription & Cloud Hosting',
-      description: 'Annual multi-user CRM software setup and database management',
+      name: 'Service / product',
+      description: '',
       hsn: '998314',
       qty: 1,
-      rate: 25000,
+      rate: 0,
       tax_pct: 18,
-      amount: 29500,
+      amount: 0,
     },
   ]);
   const [formDiscountAmount, setFormDiscountAmount] = useState(0);
@@ -174,30 +183,34 @@ const InvoicesPage: React.FC = () => {
     setFormItems(formItems.filter((_, i) => i !== index));
   };
 
-  const calculatedSubtotal = formItems.reduce((acc, item) => acc + (Number(item.qty) || 1) * (Number(item.rate) || 0), 0);
-  const calculatedTax = formItems.reduce((acc, item) => {
-    const sub = (Number(item.qty) || 1) * (Number(item.rate) || 0);
-    return acc + (sub * (Number(item.tax_pct) || 0)) / 100;
-  }, 0);
-  const calculatedTotal = Math.max(0, calculatedSubtotal + calculatedTax - Number(formDiscountAmount || 0));
+  const round = (n:number) => Math.round((n+Number.EPSILON)*100)/100;
+  const calculatedSubtotal = round(formItems.reduce((sum,item)=>sum+round(Number(item.qty)*Number(item.rate)),0));
+  const safeDiscount = Math.min(calculatedSubtotal,Math.max(0,Number(formDiscountAmount)||0));
+  const calculatedTax = round(formItems.reduce((state,item,index)=>{
+    const base = round(Number(item.qty)*Number(item.rate));
+    const discount = index === formItems.length-1 ? round(safeDiscount-state.allocated) : round(calculatedSubtotal ? safeDiscount*base/calculatedSubtotal : 0);
+    return {allocated:round(state.allocated+discount),tax:state.tax+round((base-discount)*(gstType==='none'?0:Number(item.tax_pct))/100)};
+  },{allocated:0,tax:0}).tax);
+  const calculatedTotal = round(calculatedSubtotal-safeDiscount+calculatedTax);
 
   // Reset Create Form
   const resetForm = () => {
+    setClientGstin(''); setSupply(''); setGstType(documentCompany?.gstin ? 'cgst_sgst' : 'none');
     setSelectedLeadId('');
-    setFormTitle('Enterprise CRM Software Services Invoice');
+    setFormTitle('Professional services');
     setFormClientName('');
     setFormClientEmail('');
     setFormClientPhone('');
     setFormClientAddress('');
     setFormItems([
       {
-        name: 'DigiInk CRM Subscription & Cloud Hosting',
-        description: 'Annual multi-user CRM software setup and database management',
+        name: 'Service / product',
+        description: '',
         hsn: '998314',
         qty: 1,
-        rate: 25000,
+        rate: 0,
         tax_pct: 18,
-        amount: 29500,
+        amount: 0,
       },
     ]);
     setFormDiscountAmount(0);
@@ -220,6 +233,9 @@ const InvoicesPage: React.FC = () => {
         client_email: formClientEmail.trim() || undefined,
         client_phone: formClientPhone.trim() || undefined,
         client_address: formClientAddress.trim() || undefined,
+        client_gstin: clientGstin.toUpperCase() || undefined,
+        place_of_supply: supply || documentCompany?.state || undefined,
+        gst_type: gstType,
         due_date: formDueDate || undefined,
         items: formItems,
         discount_amount: Number(formDiscountAmount) || 0,
@@ -266,6 +282,7 @@ const InvoicesPage: React.FC = () => {
         throw new Error('Please enter a valid payment amount');
       }
       const res = await api.patch(`/finance/invoices/${paymentModalInvoice.id}/payment`, {
+        idempotency_key: paymentKey.current,
         amount: Number(payAmount),
         payment_mode: payMode,
         transaction_id: payTxnId || undefined,
@@ -275,6 +292,7 @@ const InvoicesPage: React.FC = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices-list'] });
+      paymentKey.current = crypto.randomUUID();
       setPaymentModalInvoice(null);
       Swal.fire({
         icon: 'success',
@@ -689,6 +707,11 @@ const InvoicesPage: React.FC = () => {
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-slate-100 pt-4">
+                <label className="text-xs font-semibold text-slate-600">Client GSTIN<input maxLength={15} value={clientGstin} onChange={e=>setClientGstin(e.target.value.toUpperCase())} placeholder="Optional for unregistered clients" className="mt-1 block w-full border border-slate-300 rounded-lg p-2.5 text-xs"/></label>
+                <label className="text-xs font-semibold text-slate-600">Place of supply<input value={supply} onChange={e=>setSupply(e.target.value)} placeholder={documentCompany?.state || 'State / territory'} className="mt-1 block w-full border border-slate-300 rounded-lg p-2.5 text-xs"/></label>
+                <label className="text-xs font-semibold text-slate-600">GST treatment<select value={gstType} onChange={e=>setGstType(e.target.value)} className="mt-1 block w-full border border-slate-300 rounded-lg p-2.5 text-xs"><option value="cgst_sgst">CGST + SGST (intra-state)</option><option value="igst">IGST (inter-state)</option><option value="none">No GST</option></select></label>
+              </div>
               {/* Invoice Specifics */}
               <div className="space-y-3 pt-2 border-t border-slate-100">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">2. Invoice Particulars</h4>
@@ -1015,160 +1038,7 @@ const InvoicesPage: React.FC = () => {
         {/* ======================================================== */}
         {/* MODAL 3: PRINTABLE TAX INVOICE PREVIEW                    */}
         {/* ======================================================== */}
-        {viewingInvoice &&
-          createPortal(
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto">
-              <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto shadow-2xl p-6 space-y-6">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100 no-print">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold text-[#003884] text-sm">{viewingInvoice.invoice_number}</span>
-                  {renderStatusBadge(viewingInvoice.status)}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="px-3 py-1.5 text-xs font-semibold text-white bg-[#003884] rounded-lg cursor-pointer"
-                  >
-                    Print / Save PDF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewingInvoice(null)}
-                    className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center font-bold cursor-pointer"
-                  >
-                    ✕
-                  </button>
-                </div>
-              </div>
-
-              {/* Rendered Tax Invoice Document */}
-              <div className="border border-slate-200 rounded-xl p-8 space-y-6 bg-white text-slate-800">
-                {/* Header */}
-                <div className="flex justify-between items-start pb-6 border-b border-slate-200">
-                  <div>
-                    <h2 className="text-xl font-black text-[#003884]">DigiInk Solutions</h2>
-                    <p className="text-xs text-slate-500 mt-1 max-w-sm">
-                      318 3rd and 4th, Metro Station New Aatish Market, Devi Nagar, Mansarovar, Jaipur, Rajasthan 302020
-                    </p>
-                    <p className="text-xs text-slate-500 mt-1">
-                      <strong>GSTIN:</strong> 08AGHPP4568R1ZD • <strong>Phone:</strong> +91 9024154995
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      <strong>Email:</strong> support@digiinksolutions.com • <strong>Web:</strong> www.digiinksolutions.com
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-2xl font-black uppercase text-slate-900 tracking-tight">TAX INVOICE</span>
-                    <div className="text-xs font-mono font-bold text-[#003884] mt-1">{viewingInvoice.invoice_number}</div>
-                    <div className="text-xs text-slate-500 mt-1">
-                      Date: {new Date(viewingInvoice.created_at).toLocaleDateString('en-IN')}
-                    </div>
-                    {viewingInvoice.due_date && (
-                      <div className="text-xs text-rose-600 font-semibold mt-0.5">
-                        Due Date: {new Date(viewingInvoice.due_date).toLocaleDateString('en-IN')}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Bill To */}
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Billed To:</div>
-                  <div className="text-sm font-bold text-slate-900 mt-1">{viewingInvoice.client_name}</div>
-                  <div className="text-xs text-slate-600 mt-0.5">
-                    {viewingInvoice.client_phone && <span>Phone: {viewingInvoice.client_phone} • </span>}
-                    {viewingInvoice.client_email && <span>Email: {viewingInvoice.client_email}</span>}
-                  </div>
-                  {viewingInvoice.client_address && (
-                    <div className="text-xs text-slate-500 mt-0.5">{viewingInvoice.client_address}</div>
-                  )}
-                </div>
-
-                {/* Items */}
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead className="bg-[#003884] text-white font-bold">
-                    <tr>
-                      <th className="py-2.5 px-3">#</th>
-                      <th className="py-2.5 px-3">Description</th>
-                      <th className="py-2.5 px-3 text-center">HSN</th>
-                      <th className="py-2.5 px-3 text-center">Qty</th>
-                      <th className="py-2.5 px-3 text-right">Rate (₹)</th>
-                      <th className="py-2.5 px-3 text-center">GST</th>
-                      <th className="py-2.5 px-3 text-right">Amount (₹)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {viewingInvoice.items?.map((item, i) => (
-                      <tr key={i}>
-                        <td className="py-2.5 px-3 text-slate-400">{i + 1}</td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">{item.name}</td>
-                        <td className="py-2.5 px-3 text-center font-mono text-slate-500">{item.hsn || '-'}</td>
-                        <td className="py-2.5 px-3 text-center">{item.qty}</td>
-                        <td className="py-2.5 px-3 text-right">₹{Number(item.rate).toLocaleString('en-IN')}</td>
-                        <td className="py-2.5 px-3 text-center">{item.tax_pct}%</td>
-                        <td className="py-2.5 px-3 text-right font-bold">
-                          ₹{Number(item.amount).toLocaleString('en-IN')}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-
-                {/* Calculations & Bank Info */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2">
-                  {/* DigiInk Bank Details */}
-                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
-                    <div className="font-bold text-[#003884]">Bank Transfer Details:</div>
-                    <div>Bank: <strong>HDFC Bank</strong></div>
-                    <div>A/C Name: <strong>DigiInk Solutions Pvt Ltd</strong></div>
-                    <div>A/C Number: <strong>50200012345678</strong></div>
-                    <div>IFSC: <strong>HDFC0001234</strong></div>
-                    <div>UPI ID: <strong>digiink@hdfcbank</strong></div>
-                  </div>
-
-                  {/* Totals Box */}
-                  <div className="space-y-1.5 text-xs text-slate-700">
-                    <div className="flex justify-between">
-                      <span>Subtotal:</span>
-                      <span className="font-semibold">₹{Number(viewingInvoice.subtotal).toLocaleString('en-IN')}</span>
-                    </div>
-                    {Number(viewingInvoice.discount_amount) > 0 && (
-                      <div className="flex justify-between text-emerald-600">
-                        <span>Discount:</span>
-                        <span>- ₹{Number(viewingInvoice.discount_amount).toLocaleString('en-IN')}</span>
-                      </div>
-                    )}
-                    <div className="flex justify-between">
-                      <span>Tax (GST 18%):</span>
-                      <span className="font-semibold">₹{Number(viewingInvoice.tax_amount).toLocaleString('en-IN')}</span>
-                    </div>
-                    <div className="flex justify-between text-sm font-black text-[#003884] pt-2 border-t border-slate-300">
-                      <span>Total Amount:</span>
-                      <span>₹{Number(viewingInvoice.total_amount).toLocaleString('en-IN')}</span>
-                    </div>
-                    <div className="flex justify-between font-bold text-emerald-600">
-                      <span>Paid Amount:</span>
-                      <span>₹{Number(viewingInvoice.paid_amount).toLocaleString('en-IN')}</span>
-                    </div>
-                    <div className="flex justify-between font-bold text-rose-600 pt-1 border-t border-slate-200">
-                      <span>Balance Due:</span>
-                      <span>₹{Number(viewingInvoice.due_amount).toLocaleString('en-IN')}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Paid Stamp */}
-                {viewingInvoice.status === 'paid' && (
-                  <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl text-center text-emerald-800 font-black text-sm tracking-widest uppercase">
-                    ✓ PAID IN FULL • THANK YOU FOR YOUR BUSINESS
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+        {viewingInvoice && createPortal(<div className="fixed inset-0 z-50 bg-slate-900/50 overflow-y-auto p-3 sm:p-8"><div className="mx-auto max-w-5xl"><div className="flex justify-end gap-2 mb-3"><button className="bg-white px-4 py-2 rounded-lg text-sm" onClick={()=>window.open(`/invoice/${viewingInvoice.public_token}`,'_blank','noopener,noreferrer')}>Open / Print PDF</button><button aria-label="Close invoice" className="bg-white px-4 py-2 rounded-lg text-sm" onClick={()=>setViewingInvoice(null)}>Close</button></div><BusinessDocument document={viewingInvoice} company={documentCompany}/></div></div>,document.body)}
       </div>
     </CrmLayout>
   );

@@ -1,7 +1,8 @@
+require('dotenv').config();
 const { Client } = require('pg');
 
 async function run() {
-  const c = new Client({ connectionString: 'postgresql://postgres:Root%40123@localhost:5432/crm_tenant_apex' });
+  const c = new Client({ connectionString:process.env.DATABASE_URL });
   await c.connect();
 
   const aboutCompanyData = {

@@ -7,6 +7,7 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { IvrService } from './ivr.service';
 import { JwtGuard } from '../../common/guards/jwt.guard';
@@ -97,7 +98,7 @@ export class IvrController {
     @Body() body: { customerPhone: string; leadId?: string; leadName?: string },
   ) {
     const result = await this.ivrService.initiateClickToCall(dbPool, {
-      agentPhone: user.phone || '9999999999',
+      agentPhone: user.phone || '',
       customerPhone: body.customerPhone,
       leadId: body.leadId,
       leadName: body.leadName,
@@ -113,8 +114,7 @@ export class IvrController {
   // Webhook for Vi CPaaS / Cloud Telephony webhook callback (Public callback)
   @Post('webhook')
   @HttpCode(HttpStatus.OK)
-  async handleIvrWebhook(@CurrentDb() dbPool: Pool, @Body() payload: any) {
-    const result = await this.ivrService.handleWebhook(dbPool, payload);
-    return { status: 'success', data: result };
+  async handleIvrWebhook() {
+    throw new ServiceUnavailableException('Use a verified provider-specific webhook endpoint');
   }
 }

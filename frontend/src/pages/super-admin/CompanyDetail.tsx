@@ -18,6 +18,7 @@ import DeleteCompanyModal from '../../components/super-admin/DeleteCompanyModal'
 type Tab = 'overview' | 'users' | 'usage';
 
 const SuperAdminCompanyDetail = () => {
+  const [observedAt] = useState(()=>Date.now());
   const { id } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -249,7 +250,7 @@ const SuperAdminCompanyDetail = () => {
   const formatLastLogin = (date: string | null) => {
     if (!date) return 'Never';
     const d = new Date(date);
-    const diff = Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
+    const diff = Math.floor((observedAt - d.getTime()) / (1000 * 60 * 60 * 24));
     if (diff === 0) return 'Today';
     if (diff === 1) return 'Yesterday';
     if (diff < 7) return `${diff} days ago`;
@@ -746,20 +747,20 @@ const SuperAdminCompanyDetail = () => {
                 <div className={`rounded-xl border p-5 flex items-center gap-4 ${
                   !usageData.lastActivity ? 'bg-red-50 border-red-200' :
                   (() => {
-                    const days = Math.floor((Date.now() - new Date(usageData.lastActivity).getTime()) / (1000 * 60 * 60 * 24));
+                    const days = Math.floor((observedAt - new Date(usageData.lastActivity).getTime()) / (1000 * 60 * 60 * 24));
                     return days <= 7 ? 'bg-green-50 border-green-200' : days <= 30 ? 'bg-amber-50 border-amber-200' : 'bg-red-50 border-red-200';
                   })()
                 }`}>
                   <div className={`w-12 h-12 rounded-full flex items-center justify-center text-2xl ${
                     !usageData.lastActivity ? 'bg-red-100' :
                     (() => {
-                      const days = Math.floor((Date.now() - new Date(usageData.lastActivity).getTime()) / (1000 * 60 * 60 * 24));
+                      const days = Math.floor((observedAt - new Date(usageData.lastActivity).getTime()) / (1000 * 60 * 60 * 24));
                       return days <= 7 ? 'bg-green-100' : days <= 30 ? 'bg-amber-100' : 'bg-red-100';
                     })()
                   }`}>
                     {!usageData.lastActivity ? '' :
                       (() => {
-                        const days = Math.floor((Date.now() - new Date(usageData.lastActivity).getTime()) / (1000 * 60 * 60 * 24));
+                        const days = Math.floor((observedAt - new Date(usageData.lastActivity).getTime()) / (1000 * 60 * 60 * 24));
                         return days <= 7 ? '' : days <= 30 ? '' : '';
                       })()
                     }
@@ -768,7 +769,7 @@ const SuperAdminCompanyDetail = () => {
                     <p className="font-semibold text-slate-900">
                       {!usageData.lastActivity ? 'Inactive — No logins recorded' :
                         (() => {
-                          const days = Math.floor((Date.now() - new Date(usageData.lastActivity).getTime()) / (1000 * 60 * 60 * 24));
+                          const days = Math.floor((observedAt - new Date(usageData.lastActivity).getTime()) / (1000 * 60 * 60 * 24));
                           return days <= 7 ? 'Healthy — Active usage detected' : days <= 30 ? 'Low Activity — Last seen within 30 days' : 'Inactive — No activity for over 30 days';
                         })()
                       }

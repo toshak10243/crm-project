@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { ScheduleModule } from '@nestjs/schedule';
 import { SuperAdminController } from './super-admin.controller';
 import { SuperAdminService } from './super-admin.service';
 import { DbManagerService } from '../../database/db-manager.service';
@@ -12,7 +11,6 @@ import { InvoiceService } from '../../common/services/invoice.service';
 
 // Super Admin module -- company management, subscriptions, cron jobs
 @Module({
-  imports: [ScheduleModule.forRoot()],
   controllers: [SuperAdminController],
   providers: [
     SuperAdminService,

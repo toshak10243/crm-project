@@ -23,6 +23,28 @@ import { Pool } from 'pg';
 
 @Injectable()
 export class AuthService {
+  async changeSuperAdminPassword(id: string, dto: ChangePasswordDto) {
+    const pool=this.dbManager.getMasterPool();
+    if (dto.newPassword !== dto.confirmPassword) throw new BadRequestException('Passwords do not match');
+    const result=await pool.query('SELECT password_hash FROM super_admins WHERE id=$1 AND is_active=true',[id]);
+    if (!result.rowCount || !(await bcrypt.compare(dto.currentPassword,result.rows[0].password_hash))) throw new BadRequestException('Current password is incorrect');
+    if (await bcrypt.compare(dto.newPassword,result.rows[0].password_hash)) throw new BadRequestException('Choose a different password');
+    await pool.query('UPDATE super_admins SET password_hash=$1,session_version=session_version+1,updated_at=NOW() WHERE id=$2',[await bcrypt.hash(dto.newPassword,12),id]);
+    await pool.query('DELETE FROM super_admin_tokens WHERE super_admin_id=$1',[id]);
+  }
+
+  private async verifyResetOtp(key: string, otp: string, password: string, confirmation: string) {
+    if (typeof password !== 'string' || password.length < 12 || password.length > 128 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+      throw new BadRequestException('Use a password of 12–128 characters with letters and numbers');
+    }
+    if (password !== confirmation) throw new BadRequestException('Passwords do not match');
+    const attempts = await this.redisService.incrementLoginAttempts(`otp:${key}`);
+    if (attempts > 5) { await this.redisService.deleteOtp(key); throw new HttpException('Too many OTP attempts. Request a new code later.', 429); }
+    if (typeof otp !== 'string' || !/^\d{6}$/.test(otp) || !(await this.redisService.consumeOtp(key, otp))) {
+      throw new BadRequestException('Invalid or expired OTP');
+    }
+  }
+
   constructor(
     private dbManager: DbManagerService,
     private configService: ConfigService,
@@ -54,7 +76,7 @@ export class AuthService {
   }
 
   // Admin/User login -- email, phone, ya username se
-  async login(dto: LoginDto, ipAddress: string, userAgent: string) {
+  async login(dto: LoginDto, ipAddress: string, _userAgent: string) {
     const masterPool = this.dbManager.getMasterPool();
 
     // IP block check karo -- too many failed attempts
@@ -69,7 +91,7 @@ export class AuthService {
 
     // Slug se company dhundo
     const companyResult = await masterPool.query(
-      `SELECT db_name, is_active, name FROM companies WHERE slug = $1`,
+      `SELECT db_name, is_active, name FROM companies WHERE slug = $1 AND (expires_at IS NULL OR expires_at > NOW()) AND plan NOT IN ('expired','suspended') AND (plan <> 'trial' OR trial_ends_at IS NULL OR trial_ends_at > NOW()) AND (plan <> 'active' OR subscription_ends_at IS NULL OR subscription_ends_at > NOW())`,
       [dto.slug],
     );
 
@@ -193,6 +215,13 @@ export class AuthService {
         throw new UnauthorizedException('Invalid token type');
       }
 
+      const company = await this.dbManager.getMasterPool().query(
+        `SELECT id FROM companies WHERE db_name = $1 AND slug = $2 AND is_active = true
+         AND (expires_at IS NULL OR expires_at > NOW())
+         AND plan NOT IN ('expired','suspended')
+         AND (plan <> 'trial' OR trial_ends_at IS NULL OR trial_ends_at > NOW())
+         AND (plan <> 'active' OR subscription_ends_at IS NULL OR subscription_ends_at > NOW())`, [payload.dbName, payload.companySlug]);
+      if (!company.rowCount) throw new UnauthorizedException('Workspace inactive');
       const clientPool = this.createClientPool(payload.dbName);
 
       try {
@@ -202,22 +231,9 @@ export class AuthService {
           .digest('hex');
 
         const tokenResult = await clientPool.query(
-          `SELECT * FROM user_tokens 
-           WHERE user_id = $1 
-           AND token_hash = $2 
-           AND expires_at > NOW()`,
-          [payload.sub, tokenHash],
-        );
-
-        if (tokenResult.rows.length === 0) {
-          throw new UnauthorizedException('Invalid or expired refresh token');
-        }
-
-        // Old token delete karo -- one time use
-        await clientPool.query(
-          `DELETE FROM user_tokens WHERE token_hash = $1`,
-          [tokenHash],
-        );
+          `DELETE FROM user_tokens WHERE user_id = $1 AND token_hash = $2 AND expires_at > NOW() RETURNING id`,
+          [payload.sub, tokenHash]);
+        if (!tokenResult.rowCount) throw new UnauthorizedException('Invalid or expired refresh token');
 
         const userResult = await clientPool.query(
           `SELECT * FROM users WHERE id = $1 AND is_active = true`,
@@ -229,6 +245,7 @@ export class AuthService {
         }
 
         const user = userResult.rows[0];
+        if ((payload.version ?? -1) !== user.session_version) throw new UnauthorizedException('Session revoked');
 
         const tokens = await this.generateTokens(
           user.id,
@@ -242,7 +259,7 @@ export class AuthService {
       } finally {
         await clientPool.end();
       }
-    } catch (error) {
+    } catch {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
   }
@@ -321,7 +338,7 @@ export class AuthService {
 
       await clientPool.query(
         `UPDATE users 
-         SET password_hash = $1, must_change_password = false, updated_at = NOW()
+         SET password_hash = $1, must_change_password = false, session_version = session_version + 1, updated_at = NOW()
          WHERE id = $2`,
         [newPasswordHash, userId],
       );
@@ -376,7 +393,7 @@ export class AuthService {
       }
 
       // 6 digit OTP generate karo
-      const otp = Math.floor(100000 + Math.random() * 900000).toString();
+      const otp = crypto.randomInt(100000, 1000000).toString();
 
       // Redis mein save karo -- 10 min TTL
       await this.redisService.setOtp(`forgot:${user.id}`, otp, 600);
@@ -426,7 +443,7 @@ export class AuthService {
 
       const user = userResult.rows[0];
 
-      const otp = Math.floor(100000 + Math.random() * 900000).toString();
+      const otp = crypto.randomInt(100000, 1000000).toString();
 
       // Redis mein save karo -- 10 min
       await this.redisService.setOtp(`forgot:${user.id}`, otp, 600);
@@ -452,20 +469,7 @@ export class AuthService {
     newPassword: string,
     confirmPassword: string,
   ) {
-    if (newPassword !== confirmPassword) {
-      throw new BadRequestException('Passwords do not match');
-    }
-
-    // Redis se OTP check karo
-    const savedOtp = await this.redisService.getOtp(`forgot:${userId}`);
-
-    if (!savedOtp) {
-      throw new BadRequestException('OTP expired. Please request a new one');
-    }
-
-    if (savedOtp !== otp) {
-      throw new BadRequestException('Invalid OTP');
-    }
+    await this.verifyResetOtp(`forgot:${userId}`, otp, newPassword, confirmPassword);
 
     const masterPool = this.dbManager.getMasterPool();
 
@@ -485,7 +489,7 @@ export class AuthService {
 
       await clientPool.query(
         `UPDATE users 
-         SET password_hash = $1, must_change_password = false, updated_at = NOW()
+         SET password_hash = $1, must_change_password = false, session_version = session_version + 1, updated_at = NOW()
          WHERE id = $2`,
         [passwordHash, userId],
       );
@@ -536,7 +540,7 @@ export class AuthService {
       );
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = crypto.randomInt(100000, 1000000).toString();
 
     // Redis mein save karo -- 10 min
     await this.redisService.setOtp(`sa_forgot:${superAdmin.id}`, otp, 600);
@@ -584,7 +588,7 @@ export class AuthService {
     }
 
     const superAdmin = result.rows[0];
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = crypto.randomInt(100000, 1000000).toString();
 
     await this.redisService.setOtp(`sa_forgot:${superAdmin.id}`, otp, 600);
     await this.redisService.setOtpCooldown(`sa_forgot:${superAdmin.id}`);
@@ -607,27 +611,14 @@ export class AuthService {
     newPassword: string,
     confirmPassword: string,
   ) {
-    if (newPassword !== confirmPassword) {
-      throw new BadRequestException('Passwords do not match');
-    }
-
-    // Redis se OTP check karo
-    const savedOtp = await this.redisService.getOtp(`sa_forgot:${userId}`);
-
-    if (!savedOtp) {
-      throw new BadRequestException('OTP expired. Please request a new one');
-    }
-
-    if (savedOtp !== otp) {
-      throw new BadRequestException('Invalid OTP');
-    }
+    await this.verifyResetOtp(`sa_forgot:${userId}`, otp, newPassword, confirmPassword);
 
     const masterPool = this.dbManager.getMasterPool();
     const passwordHash = await bcrypt.hash(newPassword, 12);
 
     await masterPool.query(
       `UPDATE super_admins 
-       SET password_hash = $1, updated_at = NOW()
+       SET password_hash = $1, session_version = session_version + 1, updated_at = NOW()
        WHERE id = $2`,
       [passwordHash, userId],
     );
@@ -677,16 +668,18 @@ export class AuthService {
     const accessSecret = this.configService.get<string>('jwt.accessSecret');
     const refreshSecret = this.configService.get<string>('jwt.refreshSecret');
 
+    const account = await pool.query('SELECT session_version FROM users WHERE id = $1', [userId]);
+    const version = account.rows[0].session_version;
     const accessToken = jwt.sign(
-      { sub: userId, role, dbName, companySlug, type: 'access' },
+      { version, sub: userId, role, dbName, companySlug, type: 'access' },
       accessSecret,
-      { expiresIn: '15m' },
+      { expiresIn: '15m', jwtid: crypto.randomUUID() },
     );
 
     const refreshToken = jwt.sign(
-      { sub: userId, role, dbName, companySlug, type: 'refresh' },
+      { version, sub: userId, role, dbName, companySlug, type: 'refresh' },
       refreshSecret,
-      { expiresIn: '30d' },
+      { expiresIn: '30d', jwtid: crypto.randomUUID() },
     );
 
     const tokenHash = crypto
@@ -704,8 +697,15 @@ export class AuthService {
   }
 
   // Single Unified Login -- Super Admin, Master Admin, Sales Agents
-  async unifiedLogin(dto: UnifiedLoginDto, ipAddress: string, userAgent: string) {
+  async unifiedLogin(dto: UnifiedLoginDto, ipAddress: string, _userAgent: string) {
     const masterPool = this.dbManager.getMasterPool();
+    const attemptKey = `unified:${ipAddress}`;
+    if (await this.redisService.isBlocked(attemptKey)) throw new HttpException('Too many login attempts. Try again later.', 429);
+    const attempts = await this.redisService.incrementLoginAttempts(attemptKey);
+    if (attempts > 10) {
+      await this.redisService.blockAccount(attemptKey, 900);
+      throw new HttpException('Too many login attempts. Try again later.', 429);
+    }
 
     // 1. First check if it is Super Admin (crm_master DB)
     const superAdminRes = await masterPool.query(
@@ -719,18 +719,19 @@ export class AuthService {
       const superAdmin = superAdminRes.rows[0];
       const isSuperMatch = await bcrypt.compare(dto.password, superAdmin.password_hash);
       if (isSuperMatch) {
+        await this.redisService.resetLoginAttempts(attemptKey);
         const accessSecret = this.configService.get<string>('jwt.accessSecret');
         const refreshSecret = this.configService.get<string>('jwt.refreshSecret');
 
         const accessToken = jwt.sign(
-          { sub: superAdmin.id, email: superAdmin.email, type: 'super_admin' },
+          { version: superAdmin.session_version, sub: superAdmin.id, email: superAdmin.email, type: 'super_admin' },
           accessSecret,
-          { expiresIn: '15m' },
+          { expiresIn: '15m', jwtid: crypto.randomUUID() },
         );
         const refreshToken = jwt.sign(
-          { sub: superAdmin.id, email: superAdmin.email, type: 'super_admin_refresh' },
+          { version: superAdmin.session_version, sub: superAdmin.id, email: superAdmin.email, type: 'super_admin_refresh' },
           refreshSecret,
-          { expiresIn: '30d' },
+          { expiresIn: '30d', jwtid: crypto.randomUUID() },
         );
 
         const tokenHash = crypto
@@ -764,13 +765,13 @@ export class AuthService {
     let targetCompanies = [];
     if (dto.slug) {
       const compRes = await masterPool.query(
-        `SELECT id, name, slug, db_name, is_active FROM companies WHERE slug = $1 AND is_active = true`,
+        `SELECT id, name, slug, db_name, is_active FROM companies WHERE slug = $1 AND is_active = true AND (expires_at IS NULL OR expires_at > NOW()) AND plan NOT IN ('expired','suspended') AND (plan <> 'trial' OR trial_ends_at IS NULL OR trial_ends_at > NOW()) AND (plan <> 'active' OR subscription_ends_at IS NULL OR subscription_ends_at > NOW())`,
         [dto.slug],
       );
       targetCompanies = compRes.rows;
     } else {
       const compRes = await masterPool.query(
-        `SELECT id, name, slug, db_name, is_active FROM companies WHERE is_active = true`,
+        `SELECT id, name, slug, db_name, is_active FROM companies WHERE is_active = true AND (expires_at IS NULL OR expires_at > NOW()) AND plan NOT IN ('expired','suspended') AND (plan <> 'trial' OR trial_ends_at IS NULL OR trial_ends_at > NOW()) AND (plan <> 'active' OR subscription_ends_at IS NULL OR subscription_ends_at > NOW())`,
       );
       targetCompanies = compRes.rows;
     }
@@ -786,6 +787,7 @@ export class AuthService {
         if (user) {
           const isPasswordValid = await bcrypt.compare(dto.password, user.password_hash);
           if (isPasswordValid) {
+            await this.redisService.resetLoginAttempts(attemptKey);
             await clientPool.query(
               `UPDATE users SET last_login_at = NOW() WHERE id = $1`,
               [user.id],
@@ -807,6 +809,7 @@ export class AuthService {
                 phone: user.phone,
                 username: user.username,
                 role: user.role,
+                mustChangePassword: user.must_change_password,
                 companySlug: company.slug,
                 companyName: company.name,
               },
@@ -815,7 +818,7 @@ export class AuthService {
             };
           }
         }
-      } catch (e) {
+      } catch {
         // Continue
       } finally {
         await clientPool.end();

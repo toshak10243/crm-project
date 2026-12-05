@@ -3,7 +3,7 @@
 // Trial ending, expiry warnings, data deletion warnings
 
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import { DbManagerService } from '../../database/db-manager.service';
 import { MailService } from '../../common/services/mail.service';
 

@@ -1,38 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import React, { useState } from 'react';
 import { CrmLayout } from '../../components/layout/CrmLayout';
 import apiClient from '../../lib/api';
 
 export const TodayBirthdayPage: React.FC = () => {
-  const [birthdays, setBirthdays] = useState<any[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
   const [selectedDate, setSelectedDate] = useState<string>(() => {
     const today = new Date();
     return today.toISOString().split('T')[0];
   });
 
-  const fetchBirthdays = async () => {
-    setLoading(true);
-    try {
-      const res = await apiClient.get('/leads', {
-        params: {
-          birthday_date: selectedDate,
-          limit: 100,
-        },
-      });
-      const data = res.data?.data || {};
-      const fetchedRecords = data.records || data.leads || [];
-      setBirthdays(fetchedRecords);
-    } catch (err) {
-      console.error('Failed to fetch birthdays', err);
-      setBirthdays([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { data: result, isFetching: loading } = useQuery({ queryKey: ['birthdays', selectedDate], queryFn: async () => { return (await apiClient.get('/leads', {params: { birthday_date: selectedDate, limit: 100 }})).data?.data || {}; } });
+  const birthdays: {id:string;name:string;phone:string;date_of_birth:string}[] = result?.records || result?.leads || [];
 
-  useEffect(() => {
-    fetchBirthdays();
-  }, [selectedDate]);
+
+
 
   const handleSetToday = () => {
     const today = new Date().toISOString().split('T')[0];

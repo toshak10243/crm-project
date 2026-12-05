@@ -32,7 +32,7 @@ export class RolesGuard implements CanActivate {
     }
 
     // Admin ko sab kuch access — role check skip karo
-    if (user.role === 'admin') {
+    if (['admin', 'extra_admin'].includes(user.role)) {
       return true;
     }
 

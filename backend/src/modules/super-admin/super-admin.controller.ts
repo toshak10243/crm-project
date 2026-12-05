@@ -1,3 +1,4 @@
+import { ChangePasswordDto } from '../auth/dto/change-password.dto';
 // Saare Super Admin routes yahan hain
 // /api/super-admin/* prefix se start hote hain
 
@@ -40,13 +41,17 @@ export class SuperAdminController {
   // Email, phone, ya username se login
   @Post('auth/login')
   @HttpCode(HttpStatus.OK)
-  async login(@Body() dto: SuperAdminLoginDto) {
-    const result = await this.superAdminService.login(dto);
+  async login(@Body() dto: SuperAdminLoginDto, @Req() request: any) {
+    const result = await this.authService.unifiedLogin({identifier:dto.identifier,password:dto.password}, request.ip, request.headers['user-agent'] || '');
     return {
       data: result,
       message: 'Login successful',
     };
   }
+
+  @Post('auth/change-password')
+  @UseGuards(SuperAdminGuard)
+  async changePassword(@CurrentUser() user:any,@Body() dto:ChangePasswordDto) { await this.authService.changeSuperAdminPassword(user.id,dto); return {message:'Password changed. Sign in again.'}; }
 
   // POST /api/super-admin/auth/refresh
   @Post('auth/refresh')

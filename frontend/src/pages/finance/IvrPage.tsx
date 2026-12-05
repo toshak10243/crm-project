@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CrmLayout } from '../../components/layout/CrmLayout';
 import apiClient from '../../lib/api';
@@ -10,9 +11,6 @@ interface IvrPageProps {
 export const IvrPage: React.FC<IvrPageProps> = ({ type }) => {
   const isIncoming = type === 'incoming';
 
-  const [calls, setCalls] = useState<any[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [totalRecords, setTotalRecords] = useState<number>(0);
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [search, setSearch] = useState<string>('');
@@ -20,39 +18,18 @@ export const IvrPage: React.FC<IvrPageProps> = ({ type }) => {
   const [page, setPage] = useState<number>(1);
   const [activeAudioUrl, setActiveAudioUrl] = useState<string | null>(null);
 
-  const fetchCalls = async () => {
-    setLoading(true);
-    try {
-      const params: any = {
-        type,
-        page,
-        limit: rowsPerPage,
-      };
-      if (startDate) params.start_date = startDate;
-      if (endDate) params.end_date = endDate;
-      if (search.trim()) params.search = search.trim();
+  const [appliedSearch,setAppliedSearch]=useState('');
+  const {data:result,isFetching:loading}=useQuery({queryKey:['ivr-calls', type, startDate, endDate, rowsPerPage, page, appliedSearch],queryFn:async()=>{const params: Record<string,string|number> = {page,limit:rowsPerPage,type}; if(appliedSearch)params.search=appliedSearch;if(startDate)params.start_date=startDate;if(endDate)params.end_date=endDate;const data = (await apiClient.get('/ivr/calls', { params })).data?.data || {}; return data;}});
+  const totalRecords=result?.total || 0;
+  const calls: Record<string,any>[] = result?.calls || [];
 
-      const res = await apiClient.get('/ivr/calls', { params });
-      const data = res.data?.data || {};
-      setCalls(data.calls || []);
-      setTotalRecords(data.total || 0);
-    } catch (err) {
-      console.error('Failed to fetch IVR calls', err);
-      setCalls([]);
-      setTotalRecords(0);
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  useEffect(() => {
-    fetchCalls();
-  }, [type, startDate, endDate, rowsPerPage, page]);
+
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setAppliedSearch(search.trim());
     setPage(1);
-    fetchCalls();
   };
 
   const formatDate = (dateStr: string) => {

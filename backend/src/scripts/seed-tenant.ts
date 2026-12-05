@@ -32,7 +32,7 @@ async function seedTenant() {
       [slug]
     );
 
-    let companyId;
+    let _companyId;
     if (existingCompany.rows.length === 0) {
       console.log('Creating company entry in crm_master...');
       const compRes = await masterPool.query(
@@ -41,9 +41,9 @@ async function seedTenant() {
          RETURNING id`,
         ['Apex Global', slug, dbName, 'Master Admin', adminEmail]
       );
-      companyId = compRes.rows[0].id;
+      _companyId = compRes.rows[0].id;
     } else {
-      companyId = existingCompany.rows[0].id;
+      _companyId = existingCompany.rows[0].id;
       console.log('Company already exists in crm_master.');
     }
 

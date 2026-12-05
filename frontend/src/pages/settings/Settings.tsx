@@ -1,3 +1,4 @@
+import IntegrationsPanel from '../../components/settings/IntegrationsPanel';
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -141,14 +142,8 @@ const SettingsPage: React.FC = () => {
     upiId: '',
   };
 
-  const [companyForm, setCompanyForm] = useState<AboutCompanyData>(aboutCompanyInitial);
-
-  // Sync state when data loads
-  React.useEffect(() => {
-    if (settingsData?.aboutCompany) {
-      setCompanyForm(settingsData.aboutCompany);
-    }
-  }, [settingsData?.aboutCompany]);
+  const [companyEdits, setCompanyForm] = useState<Partial<AboutCompanyData>>({});
+  const companyForm: AboutCompanyData = {...aboutCompanyInitial,...settingsData?.aboutCompany,...companyEdits};
 
   // Save About Company Mutation
   const saveCompanyMutation = useMutation({
@@ -318,7 +313,7 @@ const SettingsPage: React.FC = () => {
           </div>
         )}
 
-        <div className="w-full px-6 py-4 space-y-8">
+        <div className="w-full px-1 sm:px-4 py-4 space-y-8">
           {/* Top Quick Navigation Shortcuts Tabs */}
           <div className="bg-white p-2 border border-slate-200 rounded-lg shadow-2xs flex flex-wrap items-center gap-2 sticky top-2 z-10">
             <button
@@ -384,6 +379,7 @@ const SettingsPage: React.FC = () => {
           {/* ======================================================== */}
           {/* SECTION 0: ABOUT COMPANY & COMPLETE BUSINESS PROFILE       */}
           {/* ======================================================== */}
+          <IntegrationsPanel />
           <section id="sec-about" className="scroll-mt-20">
             <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden">
               {/* Clean White Card Header */}

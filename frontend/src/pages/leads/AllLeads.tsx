@@ -482,7 +482,7 @@ const AllLeadsPage: React.FC = () => {
           return;
         }
         setParsedLeads(data);
-      } catch (err: any) {
+      } catch {
         setUploadFileError('Failed to parse file. Please upload a valid CSV or XLSX/XLS file.');
       }
     };

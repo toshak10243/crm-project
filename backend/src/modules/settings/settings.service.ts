@@ -244,6 +244,12 @@ export class SettingsService {
   }
 
   async updateAboutCompany(pool: Pool, data: Record<string, any>) {
+    const fields=['companyName','brandName','logoUrl','tagline','gstin','pan','cin','msmeUdyam','email','supportEmail','phone','alternatePhone','website','addressLine1','addressLine2','city','state','pincode','country','bankName','accountHolderName','accountNumber','ifscCode','upiId'];
+    if (!data || typeof data !== 'object' || Object.keys(data).some(key=>!fields.includes(key))) throw new BadRequestException('Invalid company profile');
+    for (const [key,value] of Object.entries(data)) if (typeof value !== 'string' || value.length > (key==='logoUrl'?2_000_000:2000)) throw new BadRequestException('Invalid company profile field');
+    if (data.gstin && !/^[0-9]{2}[A-Z0-9]{13}$/.test(data.gstin)) throw new BadRequestException('GSTIN must contain 15 uppercase letters and digits');
+    if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) throw new BadRequestException('Enter a valid company email');
+    if (data.logoUrl && !/^https?:\/\//.test(data.logoUrl) && !/^data:image\/(png|jpeg|webp|gif);base64,/.test(data.logoUrl)) throw new BadRequestException('Use a PNG, JPG, WebP or GIF logo, or an HTTPS image URL');
     await pool.query(
       `INSERT INTO settings (key, value, updated_at)
        VALUES ('about_company', $1::jsonb, NOW())

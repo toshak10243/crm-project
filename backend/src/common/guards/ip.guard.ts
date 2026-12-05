@@ -34,7 +34,7 @@ export class IpGuard implements CanActivate {
 
       // Request ka IP address nikalo
       const clientIp =
-        request.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
+        request.ip ||
         request.socket.remoteAddress ||
         '';
 
@@ -57,7 +57,7 @@ export class IpGuard implements CanActivate {
         throw error;
       }
       // DB error aaye to allow karo — IP check fail nahi hona chahiye silently
-      return true;
+      throw new ForbiddenException('IP policy could not be verified');
     }
   }
 }

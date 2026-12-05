@@ -1,6 +1,7 @@
-import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { IntegrationsService } from '../integrations/integrations.service';
+import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { Pool } from 'pg';
-import * as nodemailer from 'nodemailer';
 import * as crypto from 'crypto';
 import { DbManagerService } from '../../database/db-manager.service';
 import { TenantPoolService } from '../../database/tenant-pool.service';
@@ -12,66 +13,8 @@ export class DigimailService {
   constructor(
     private readonly dbManagerService: DbManagerService,
     private readonly tenantPoolService: TenantPoolService,
+    private readonly integrations: IntegrationsService,
   ) {}
-
-  // Initialize Nodemailer with credentials from .env
-  private getTransporter() {
-    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-    const port = Number(process.env.SMTP_PORT) || 587;
-    const user = process.env.SMTP_USER || 'hostingdigiink@gmail.com';
-    const pass = process.env.SMTP_PASS || 'vpukndjbzeashdrt';
-
-    return nodemailer.createTransport({
-      host,
-      port,
-      secure: port === 465,
-      auth: {
-        user,
-        pass,
-      },
-    });
-  }
-
-  // Ensure tables exist
-  async ensureTables(pool: Pool) {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS digimail_campaigns (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        name VARCHAR(255) NOT NULL,
-        subject VARCHAR(255) NOT NULL,
-        html_content TEXT NOT NULL,
-        total_recipients INT DEFAULT 0,
-        sent_count INT DEFAULT 0,
-        failed_count INT DEFAULT 0,
-        opened_count INT DEFAULT 0,
-        status VARCHAR(50) DEFAULT 'draft',
-        created_by UUID,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-      );
-
-      CREATE TABLE IF NOT EXISTS digimail_logs (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        campaign_id UUID REFERENCES digimail_campaigns(id) ON DELETE SET NULL,
-        lead_id UUID,
-        recipient_name VARCHAR(255),
-        recipient_email VARCHAR(255) NOT NULL,
-        recipient_phone VARCHAR(50),
-        subject VARCHAR(255) NOT NULL,
-        status VARCHAR(50) DEFAULT 'pending',
-        error_message TEXT,
-        tracking_token VARCHAR(100) UNIQUE,
-        is_opened BOOLEAN DEFAULT FALSE,
-        opened_at TIMESTAMP WITH TIME ZONE,
-        open_count INT DEFAULT 0,
-        sent_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_digimail_logs_tracking ON digimail_logs(tracking_token);
-      CREATE INDEX IF NOT EXISTS idx_digimail_logs_campaign ON digimail_logs(campaign_id);
-    `);
-  }
 
   // 1. Get Leads for recipient selection (fetch Name, Email, Phone, Company, Status)
   async getRecipients(
@@ -80,7 +23,6 @@ export class DigimailService {
     limit: number = 500,
     offset: number = 0,
   ) {
-    await this.ensureTables(pool);
     const params: any[] = [];
     let idx = 1;
     const where: string[] = ["l.is_deleted = false", "l.email IS NOT NULL", "l.email != ''"];
@@ -129,7 +71,6 @@ export class DigimailService {
 
   // 2. Get Saved Email Templates from settings/templates
   async getEmailTemplates(pool: Pool) {
-    await this.ensureTables(pool);
     const res = await pool.query(
       `SELECT id, type, name, subject, body, is_active, created_at 
        FROM templates 
@@ -198,7 +139,6 @@ export class DigimailService {
       }>;
     }
   ) {
-    await this.ensureTables(pool);
     if (!data.subject || !data.htmlContent) {
       throw new BadRequestException('Subject and HTML message content are required');
     }
@@ -214,93 +154,89 @@ export class DigimailService {
 
     const campaignName = data.campaignName?.trim() || `Campaign ${new Date().toLocaleDateString('en-GB')}`;
 
-    // 1. Create Campaign
-    const campRes = await pool.query(
-      `INSERT INTO digimail_campaigns (name, subject, html_content, total_recipients, status, created_by)
-       VALUES ($1, $2, $3, $4, 'processing', $5)
-       RETURNING *`,
-      [campaignName, data.subject, data.htmlContent, data.recipients.length, userId || null]
-    );
-    const campaign = campRes.rows[0];
-
-    const transporter = this.getTransporter();
-    const fromAddress = `"${process.env.CRM_COMPANY_NAME || 'DigiInk Solutions'}" <${process.env.SMTP_USER || 'hostingdigiink@gmail.com'}>`;
-    const backendBaseUrl = process.env.BACKEND_URL || 'http://localhost:3001';
-
-    let sentCount = 0;
-    let failedCount = 0;
-
-    // Send asynchronously in background batch to prevent blocking
-    (async () => {
-      for (const r of data.recipients) {
-        if (!r.email) continue;
-        const trackingToken = crypto.randomBytes(24).toString('hex');
-
-        // Personalize Template Variables Dynamically for this specific client
-        const clientName = r.name || 'Valued Client';
-        const clientEmail = r.email || '';
-        const clientPhone = r.phone || '';
-        const clientCity = r.city || '';
-        const clientCompany = r.company || '';
-
-        const clientVars = {
-          name: clientName,
-          email: clientEmail,
-          phone: clientPhone,
-          city: clientCity,
-          company: clientCompany,
-        };
-
-        let personalizedHtml = this.replacePlaceholders(data.htmlContent, clientVars);
-        const personalizedSubject = this.replacePlaceholders(data.subject, clientVars);
-
-        // Embed 1x1 Invisible Tracking Pixel for Read/Opened Detection
-        const trackingPixel = `<img src="${backendBaseUrl}/api/digimail/track/${trackingToken}" width="1" height="1" style="display:none !important; visibility:hidden; opacity:0; width:0; height:0;" alt="" />`;
-        personalizedHtml += `\n${trackingPixel}`;
-
-        try {
-          await transporter.sendMail({
-            from: fromAddress,
-            to: `"${clientName}" <${clientEmail}>`,
-            subject: personalizedSubject,
-            html: personalizedHtml,
-          });
-
-          // Insert Success Log
-          await pool.query(
-            `INSERT INTO digimail_logs 
-              (campaign_id, lead_id, recipient_name, recipient_email, recipient_phone, subject, status, tracking_token, is_opened, sent_at)
-             VALUES ($1, $2, $3, $4, $5, $6, 'sent', $7, false, NOW())`,
-            [campaign.id, r.leadId || null, clientName, clientEmail, clientPhone || null, personalizedSubject, trackingToken]
-          );
-          sentCount++;
-        } catch (err: any) {
-          this.logger.error(`Failed to send email to ${clientEmail}: ${err.message}`);
-          await pool.query(
-            `INSERT INTO digimail_logs 
-              (campaign_id, lead_id, recipient_name, recipient_email, recipient_phone, subject, status, error_message, tracking_token, is_opened, sent_at)
-             VALUES ($1, $2, $3, $4, $5, $6, 'failed', $7, $8, false, NOW())`,
-            [campaign.id, r.leadId || null, clientName, clientEmail, clientPhone || null, personalizedSubject, err.message, trackingToken]
-          );
-          failedCount++;
-        }
+    await this.integrations.smtp(pool); // Validate configuration before accepting work.
+    const recipients = data.recipients;
+    const seen = new Set<string>();
+    for (const recipient of recipients) {
+      recipient.email = String(recipient.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.email) || seen.has(recipient.email)) throw new BadRequestException('Recipients must have valid, unique email addresses');
+      seen.add(recipient.email);
+    }
+    if (data.subject.length > 255 || data.htmlContent.length > 200000) throw new BadRequestException('Message exceeds the allowed size');
+    const baseUrl = process.env.BACKEND_URL;
+    if (!baseUrl) throw new BadRequestException('Configure the public backend URL before sending mail');
+    const client = await pool.connect();
+    let campaign: any;
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('crm_mail_quota'))");
+      const quota = await client.query("SELECT COUNT(*)::int AS count FROM mail_outbox WHERE created_at > NOW()-INTERVAL '24 hours'");
+      if (quota.rows[0].count + recipients.length > Number(process.env.MAIL_DAILY_LIMIT || 500)) throw new BadRequestException('Workspace daily mail limit reached');
+      campaign = (await client.query(`INSERT INTO digimail_campaigns(name,subject,html_content,total_recipients,status,created_by) VALUES($1,$2,$3,$4,'queued',$5) RETURNING *`, [campaignName,data.subject,data.htmlContent,recipients.length,userId])).rows[0];
+      for (const recipient of recipients) {
+        const token = crypto.randomBytes(24).toString('hex');
+        const vars = { name: recipient.name || 'Customer', email: recipient.email, phone: recipient.phone || '', city: recipient.city || '', company: recipient.company || '' };
+        const safeVars = Object.fromEntries(Object.entries(vars).map(([key,value]) => [key,String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))])) as typeof vars;
+        const html = this.replacePlaceholders(data.htmlContent, safeVars) + `<img src="${baseUrl}/api/digimail/track/${token}" width="1" height="1" alt="" />`;
+        await client.query(`INSERT INTO mail_outbox(campaign_id,recipient,subject,html,tracking_token) VALUES($1,$2,$3,$4,$5)`, [campaign.id,JSON.stringify(recipient),this.replacePlaceholders(data.subject,vars),html,token]);
       }
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
+    return { message: 'Campaign queued for delivery', campaignId: campaign.id, totalRecipients: recipients.length, status: 'queued' };
+  }
 
-      // Finalize Campaign Status
-      await pool.query(
-        `UPDATE digimail_campaigns 
-         SET sent_count = $1, failed_count = $2, status = 'completed', updated_at = NOW() 
-         WHERE id = $3`,
-        [sentCount, failedCount, campaign.id]
-      );
-    })().catch((e) => this.logger.error('Background bulk mail processing error:', e));
+  private working = false;
+  @Cron('*/15 * * * * *')
+  async processOutbox() {
+    if (this.working) return;
+    this.working = true;
+    try {
+      const companies = await this.dbManagerService.getMasterPool().query('SELECT db_name FROM companies WHERE is_active=true');
+      for (const company of companies.rows) {
+        try { await this.processTenantOutbox(this.tenantPoolService.getPool(company.db_name)); }
+        catch { this.logger.warn('Mail worker could not process a workspace; verify migrations and SMTP configuration'); }
+      }
+    } finally { this.working = false; }
+  }
 
-    return {
-      message: 'DigiMail campaign dispatched successfully',
-      campaignId: campaign.id,
-      totalRecipients: data.recipients.length,
-      status: 'processing',
-    };
+  async processTenantOutbox(pool: Pool) {
+    // A worker interrupted after SMTP accepted mail cannot safely auto-send it again.
+    await pool.query("UPDATE mail_outbox SET status='needs_review',last_error='Worker interrupted; check provider delivery before retrying' WHERE status='processing' AND locked_at < NOW()-INTERVAL '10 minutes'");
+    await pool.query(`UPDATE digimail_campaigns c SET status='needs_review',updated_at=NOW()
+      WHERE EXISTS(SELECT 1 FROM mail_outbox WHERE campaign_id=c.id AND status='needs_review')
+      AND NOT EXISTS(SELECT 1 FROM mail_outbox WHERE campaign_id=c.id AND status IN ('pending','processing'))`);
+    for (let index=0; index<10; index++) {
+      const claim = await pool.query(`UPDATE mail_outbox SET status='processing',locked_at=NOW(),attempts=attempts+1
+        WHERE id=(SELECT id FROM mail_outbox WHERE status='pending' AND available_at<=NOW() ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`);
+      const job = claim.rows[0];
+      if (!job) break;
+      const recipient = job.recipient;
+      let accepted = false;
+      try {
+        const {transporter,from} = await this.integrations.smtp(pool);
+        try {
+          const result = await transporter.sendMail({from,to:{name:recipient.name || '',address:recipient.email},subject:job.subject,html:job.html,messageId:`<${job.id}@crm.local>`});
+          if (!result.accepted?.length) throw new Error('Recipient not accepted');
+          accepted = true;
+        } finally { transporter.close(); }
+        await pool.query(`INSERT INTO digimail_logs(campaign_id,lead_id,recipient_name,recipient_email,recipient_phone,subject,status,tracking_token,sent_at) VALUES($1,$2,$3,$4,$5,$6,'sent',$7,NOW()) ON CONFLICT(tracking_token) DO NOTHING`,[job.campaign_id,recipient.leadId || null,recipient.name,recipient.email,recipient.phone || null,job.subject,job.tracking_token]);
+        await pool.query("UPDATE mail_outbox SET status='sent' WHERE id=$1",[job.id]);
+      } catch (error: any) {
+        const transient = !accepted && error.responseCode >= 400 && error.responseCode < 500 && job.attempts < 3;
+        const uncertain = accepted || ['ETIMEDOUT','ECONNECTION','ESOCKET'].includes(error.code);
+        const status = uncertain ? 'needs_review' : transient ? 'pending' : 'failed';
+        await pool.query("UPDATE mail_outbox SET status=$1,last_error=$2,available_at=NOW()+INTERVAL '5 minutes' WHERE id=$3", [status,accepted?'Mail accepted; delivery log needs review':'Delivery failed; check SMTP configuration or provider logs',job.id]);
+        if (status==='failed') await pool.query(`INSERT INTO digimail_logs(campaign_id,recipient_name,recipient_email,subject,status,error_message,tracking_token) VALUES($1,$2,$3,$4,'failed','Provider rejected delivery',$5) ON CONFLICT(tracking_token) DO NOTHING`,[job.campaign_id,recipient.name,recipient.email,job.subject,job.tracking_token]);
+      }
+      await pool.query(`UPDATE digimail_campaigns c SET
+        sent_count=(SELECT COUNT(*) FROM mail_outbox WHERE campaign_id=c.id AND status='sent'),
+        failed_count=(SELECT COUNT(*) FROM mail_outbox WHERE campaign_id=c.id AND status='failed'),
+        status=CASE WHEN EXISTS(SELECT 1 FROM mail_outbox WHERE campaign_id=c.id AND status IN ('pending','processing')) THEN 'processing'
+          WHEN EXISTS(SELECT 1 FROM mail_outbox WHERE campaign_id=c.id AND status='needs_review') THEN 'needs_review'
+          WHEN EXISTS(SELECT 1 FROM mail_outbox WHERE campaign_id=c.id AND status='failed') THEN 'completed_with_errors' ELSE 'completed' END,
+        updated_at=NOW() WHERE c.id=$1`,[job.campaign_id]);
+    }
   }
 
   // 5. Public Tracking Pixel: Auto-discovers tenant pool and records email open event
@@ -356,7 +292,6 @@ export class DigimailService {
 
   // 6. Get Campaigns List with Real-time Open Rates
   async getCampaigns(pool: Pool, page: number = 1, limit: number = 15) {
-    await this.ensureTables(pool);
     const offset = (page - 1) * limit;
     const countRes = await pool.query(`SELECT COUNT(*)::int AS total FROM digimail_campaigns`);
     const total = countRes.rows[0]?.total || 0;
@@ -391,7 +326,6 @@ export class DigimailService {
     status?: string,
     search?: string
   ) {
-    await this.ensureTables(pool);
     const params: any[] = [];
     let idx = 1;
     const where: string[] = [];
@@ -448,7 +382,6 @@ export class DigimailService {
 
   // 8. Overall DigiMail Statistics for Dashboard Header
   async getStats(pool: Pool) {
-    await this.ensureTables(pool);
     const statsRes = await pool.query(`
       SELECT 
         COUNT(id)::int AS total_logs,

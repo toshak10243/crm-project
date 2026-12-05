@@ -1,3 +1,4 @@
+require('dotenv').config();
 const bcrypt = require('bcrypt');
 const { Client } = require('pg');
 
@@ -6,7 +7,7 @@ async function restore() {
   const salesPass = await bcrypt.hash('Sales@123', 10);
 
   // 1. Restore into crm_tenant_apex
-  const clientApex = new Client({ connectionString: 'postgresql://postgres:Root%40123@localhost:5432/crm_tenant_apex' });
+  const clientApex = new Client({ connectionString:process.env.DATABASE_URL });
   await clientApex.connect();
   
   await clientApex.query(`
@@ -25,14 +26,14 @@ async function restore() {
   await clientApex.end();
 
   // 2. Activate Sharma traders in master DB
-  const master = new Client({ connectionString: 'postgresql://postgres:Root%40123@localhost:5432/crm_master' });
+  const master = new Client({ connectionString:process.env.DATABASE_URL });
   await master.connect();
   await master.query(`UPDATE companies SET is_active = true WHERE slug = 'sharma-traders'`);
   console.log('Activated sharma-traders in crm_master');
   await master.end();
 
   // 3. Ensure Ramesh Sharma password is known
-  const clientSharma = new Client({ connectionString: 'postgresql://postgres:Root%40123@localhost:5432/crm_client_sharma_traders' });
+  const clientSharma = new Client({ connectionString:process.env.DATABASE_URL });
   await clientSharma.connect();
   await clientSharma.query(`
     UPDATE users SET password_hash = '${adminPass}', is_active = true WHERE email = 'toshak1292@gmail.com';
