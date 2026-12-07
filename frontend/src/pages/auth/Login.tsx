@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { useAuthStore } from '../../store/auth.store';
 import api from '../../lib/api';
@@ -7,15 +7,16 @@ import { Eye, EyeOff, Shield } from 'lucide-react';
 
 const Login = () => {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
   const { setAuth } = useAuthStore();
-  const [form, setForm] = useState({ identifier: '', password: '' });
+  const [form, setForm] = useState({ identifier: '', password: '', slug: params.get('workspace') || '' });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
 
   const loginMutation = useMutation({
     mutationFn: async (data: typeof form) => {
       // Unified login endpoint that works for Super Admin, Master Admin, and Sales Agents
-      const res = await api.post('/auth/unified-login', data);
+      const res = await api.post('/auth/unified-login', { ...data, slug: data.slug.trim() || undefined });
       return res.data;
     },
     onSuccess: (data) => {
@@ -33,8 +34,8 @@ const Login = () => {
         navigate('/dashboard');
       }
     },
-    onError: (err: any) => {
-      setError(err.response?.data?.message || 'Invalid credentials');
+    onError: (err: unknown) => {
+      setError((err as { response?: { data?: { message?: string } } }).response?.data?.message || 'Invalid credentials');
     },
   });
 
@@ -122,6 +123,11 @@ const Login = () => {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-5">
+              <div>
+                <label htmlFor="workspace" className="block text-sm font-medium text-slate-700 mb-1.5">Workspace code</label>
+                <input id="workspace" autoComplete="organization" placeholder="Your company code" value={form.slug} onChange={e => setForm({ ...form, slug: e.target.value })} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                <p className="text-xs text-slate-500 mt-1.5">Use the code from your invitation. Optional for a single-company CRM.</p>
+              </div>
               {/* Identifier */}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
@@ -144,7 +150,7 @@ const Login = () => {
                   </label>
                   <button
                     type="button"
-                    onClick={() => navigate('/forgot-password')}
+                    onClick={() => navigate('/forgot-password' + (form.slug.trim() ? '?workspace=' + encodeURIComponent(form.slug.trim()) : ''))}
                     className="text-xs text-blue-600 hover:text-blue-700 font-medium transition-colors"
                   >
                     Forgot password?

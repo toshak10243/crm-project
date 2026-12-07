@@ -45,7 +45,7 @@ Login follow-up: the existing `sharma-traders` local workspace had an expired pl
 
 ## Implemented behavior
 
-- Platform master retains company and platform administration. Tenant owners (`admin`, `extra_admin`) have workspace administration; accountants have finance access; other users share the dashboard layout with server-enforced assigned-lead restrictions. Role changes, disabled accounts and password resets invalidate existing sessions.
+- Platform master retains company and platform administration. Tenant owners (`admin`, `extra_admin`) have workspace administration; Manager and Sales have permission-based finance access; other users share the dashboard layout with server-enforced assigned-lead restrictions. Role changes, disabled accounts and password resets invalidate existing sessions.
 - Safer authentication: login rate limits, rotating single-use refresh tokens, password-change enforcement, cryptographic OTPs with attempt limits, and tenant/company/session validation.
 - Versioned tenant provisioning and repeatable migrations exclude destructive historical screenshot seeds. Existing local data was backed up and migrated. Fresh workspaces receive an empty Main Branch rather than fake customers/campaigns.
 - Quotation/invoice presentation shares an A4 printable layout, company logo and address, GSTIN, HSN/SAC, customer details, CGST/SGST or IGST, discount, payment/balance, terms and bank details. Issued documents retain a seller snapshot. Number allocation and payments are safe under concurrent requests; payment retries require an idempotency key.
@@ -80,3 +80,13 @@ Tests use disposable databases, fake recipients/providers and synthetic accounts
 6. Keep `INTEGRATION_ENCRYPTION_KEY` stable and backed up with database recovery material. Changing it makes existing encrypted integration credentials unreadable. Configure HTTPS, allowed origins, proxy trust and independent backups when you deploy.
 
 The original audit is in `PRODUCTION_READINESS_REVIEW.md`; it records the state before these fixes, not the current verification results.
+
+
+## 7 December: two-company readiness verification
+
+- HTTP tests now sign into two temporary companies with identical user IDs and emails. Both directions deny foreign lead writes and document reads. Spoofing `x-tenant-slug` cannot change the authenticated database. Company profiles/logo data, public document seller snapshots, integration settings and notification inboxes remain separate.
+- Multi-company tenant login requires a workspace code rather than choosing the first matching company. Single-company login remains compatible. Use `/login?workspace=crm-workspace` locally; invitation emails include the corresponding workspace code automatically.
+- Browser refresh coordination compares both user ID and company slug, so a session switched to another company cannot resume an old company's pending request.
+- Tenant and platform refresh rotations now delete and replace refresh tokens in one transaction. Simulated replacement-insert failures return HTTP 503, preserve the original token and allow retry. Invalid/replayed tokens still return HTTP 401.
+- Verified: backend/frontend builds, 40 unit tests, 4 health e2e tests, 10 browser-auth regression scenarios, database integration tests and expanded actual HTTP isolation tests. External delivery tests use fake providers only.
+- Local review does not verify live DNS/TLS, host firewall/proxy configuration, backup restore on the deployment host, real SMTP/Meta/AiSensy delivery, or production load. These require the final hosting environment and provider accounts. Existing whole-project frontend typing lint debt and full logged-in mobile/print visual acceptance are still tracked above.

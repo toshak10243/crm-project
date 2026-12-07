@@ -42,7 +42,7 @@ export class UsersService {
   private async queueWelcome(pool:Pick<Pool,'query'>,user:any,password:string,companySlug:string,event='created'){
     const credential=(await pool.query('SELECT password_hash FROM users WHERE id=$1',[user.id])).rows[0];
     await pool.query("UPDATE account_mail_outbox SET status='cancelled',payload=NULL WHERE user_id=$1 AND status IN ('pending','needs_review')",[user.id]);
-    const payload=this.integrations.encrypt(JSON.stringify({credentialHash:crypto.createHash('sha256').update(credential.password_hash).digest('hex'),name:user.name,password,loginUrl:(process.env.FRONTEND_URL || 'http://localhost:5173')+'/login',companySlug}));
+    const payload=this.integrations.encrypt(JSON.stringify({credentialHash:crypto.createHash('sha256').update(credential.password_hash).digest('hex'),name:user.name,password,loginUrl:(process.env.FRONTEND_URL || 'http://localhost:5173')+'/login?workspace='+encodeURIComponent(companySlug),companySlug}));
     await pool.query('INSERT INTO account_mail_outbox(user_id,recipient,payload) VALUES($1,$2,$3)',[user.id,user.email,payload]);
     await pool.query(`INSERT INTO crm_notifications(user_id,event_key,title,body,email_status) SELECT id,$1,'Team account updated',$2,'pending' FROM users WHERE is_active=true AND role IN ('admin','extra_admin') ON CONFLICT DO NOTHING`,[event+':'+user.id+':'+crypto.randomUUID(),user.name+' ('+user.email+'): '+event]);
     await pool.query("INSERT INTO crm_notifications(user_id,event_key,title,body,email_status) VALUES($1,$2,'Welcome to your workspace','Change your temporary password before continuing.','not_required') ON CONFLICT DO NOTHING",[user.id,'welcome:'+user.id]);

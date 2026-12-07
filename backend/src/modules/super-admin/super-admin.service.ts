@@ -8,6 +8,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
   BadRequestException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DbManagerService } from '../../database/db-manager.service';
@@ -19,7 +20,7 @@ import { InvoiceService } from '../../common/services/invoice.service';
 import * as bcrypt from 'bcrypt';
 import * as jwt from 'jsonwebtoken';
 import * as crypto from 'crypto';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 
 @Injectable()
 export class SuperAdminService {
@@ -81,6 +82,7 @@ async login(dto: SuperAdminLoginDto) {
   async refreshToken(refreshToken: string) {
     const pool = this.dbManager.getMasterPool();
 
+    let client: PoolClient | undefined;
     try {
       const secret = this.configService.get<string>('jwt.refreshSecret');
       const payload = jwt.verify(refreshToken, secret) as any;
@@ -89,14 +91,16 @@ async login(dto: SuperAdminLoginDto) {
         throw new UnauthorizedException('Invalid token type');
       }
 
+      client = await pool.connect();
+      await client.query('BEGIN');
       const tokenHash = crypto
         .createHash('sha256')
         .update(refreshToken)
         .digest('hex');
 
-      const tokenResult = await pool.query(`DELETE FROM super_admin_tokens WHERE super_admin_id=$1 AND token_hash=$2 AND expires_at>NOW() RETURNING id`,[payload.sub,tokenHash]);
+      const tokenResult = await client.query(`DELETE FROM super_admin_tokens WHERE super_admin_id=$1 AND token_hash=$2 AND expires_at>NOW() RETURNING id`,[payload.sub,tokenHash]);
       if (!tokenResult.rowCount) throw new UnauthorizedException('Invalid or expired refresh token');
-      const adminResult = await pool.query(
+      const adminResult = await client.query(
         `SELECT * FROM super_admins WHERE id = $1 AND is_active = true`,
         [payload.sub],
       );
@@ -108,11 +112,18 @@ async login(dto: SuperAdminLoginDto) {
       const tokens = await this.generateTokens(
         adminResult.rows[0].id,
         adminResult.rows[0].email,
+        client,
       );
 
+      await client.query('COMMIT');
       return tokens;
-    } catch {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+    } catch (error) {
+      if (client) await client.query('ROLLBACK').catch(() => undefined);
+      if (error instanceof UnauthorizedException) throw error;
+      if (error instanceof jwt.JsonWebTokenError) throw new UnauthorizedException('Invalid or expired refresh token');
+      throw new ServiceUnavailableException('Session refresh is temporarily unavailable. Please retry.');
+    } finally {
+      client?.release();
     }
   }
 
@@ -191,7 +202,7 @@ async login(dto: SuperAdminLoginDto) {
 
       // Step 6 -- Trial welcome email bhejo
       const loginUrl =
-        this.configService.get<string>('frontend.url') + '/login';
+        this.configService.get<string>('frontend.url') + '/login?workspace=' + encodeURIComponent(dto.slug);
 
       await this.mailService.sendTrialWelcomeEmail(
         dto.adminEmail,
@@ -724,12 +735,12 @@ async getExpiringCompanies() {
 }
 
   // JWT tokens generate karo
-  private async generateTokens(superAdminId: string, email: string) {
-    const pool = this.dbManager.getMasterPool();
+  private async generateTokens(superAdminId: string, email: string, connection?: PoolClient) {
+    const pool = connection || this.dbManager.getMasterPool();
     const accessSecret = this.configService.get<string>('jwt.accessSecret');
     const refreshSecret = this.configService.get<string>('jwt.refreshSecret');
 
-    const versionRes = await this.dbManager.getMasterPool().query('SELECT session_version FROM super_admins WHERE id=$1',[superAdminId]);
+    const versionRes = await pool.query('SELECT session_version FROM super_admins WHERE id=$1',[superAdminId]);
     const accountVersion = versionRes.rows[0].session_version;
     const accessToken = jwt.sign(
       { version: accountVersion, sub: superAdminId, email, type: 'super_admin' },
@@ -1088,7 +1099,7 @@ return {
     ? new Date(company.subscription_ends_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
     : '',
   payment_date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }),
-  login_url: `${frontendUrl}/login`,
+  login_url: `${frontendUrl}/login?workspace=${encodeURIComponent(company.slug)}`,
   payment_url: `${frontendUrl}/billing`,
   days: (() => {
     const expiry = company.trial_ends_at || company.subscription_ends_at;

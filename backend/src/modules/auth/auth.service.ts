@@ -9,6 +9,7 @@ import {
   NotFoundException,
   HttpException,
   HttpStatus,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DbManagerService } from '../../database/db-manager.service';
@@ -20,7 +21,7 @@ import { ChangePasswordDto } from './dto/change-password.dto';
 import * as bcrypt from 'bcrypt';
 import * as jwt from 'jsonwebtoken';
 import * as crypto from 'crypto';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 
 @Injectable()
 export class AuthService {
@@ -227,18 +228,21 @@ export class AuthService {
       if (!company.rowCount) throw new UnauthorizedException('Workspace inactive');
       const clientPool = this.createClientPool(payload.dbName);
 
+      let client: PoolClient | undefined;
       try {
+        client = await clientPool.connect();
+        await client.query('BEGIN');
         const tokenHash = crypto
           .createHash('sha256')
           .update(refreshToken)
           .digest('hex');
 
-        const tokenResult = await clientPool.query(
+        const tokenResult = await client.query(
           `DELETE FROM user_tokens WHERE user_id = $1 AND token_hash = $2 AND expires_at > NOW() RETURNING id`,
           [payload.sub, tokenHash]);
         if (!tokenResult.rowCount) throw new UnauthorizedException('Invalid or expired refresh token');
 
-        const userResult = await clientPool.query(
+        const userResult = await client.query(
           `SELECT * FROM users WHERE id = $1 AND is_active = true`,
           [payload.sub],
         );
@@ -255,15 +259,22 @@ export class AuthService {
           user.role,
           payload.dbName,
           payload.companySlug,
-          clientPool,
+          client,
         );
 
+        await client.query('COMMIT');
         return tokens;
+      } catch (error) {
+        if (client) await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
       } finally {
+        client?.release();
         await clientPool.end();
       }
-    } catch {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+    } catch (error) {
+      if (error instanceof UnauthorizedException) throw error;
+      if (error instanceof jwt.JsonWebTokenError) throw new UnauthorizedException('Invalid or expired refresh token');
+      throw new ServiceUnavailableException('Session refresh is temporarily unavailable. Please retry.');
     }
   }
 
@@ -666,7 +677,7 @@ export class AuthService {
     role: string,
     dbName: string,
     companySlug: string,
-    pool: Pool,
+    pool: Pool | PoolClient,
   ) {
     const accessSecret = this.configService.get<string>('jwt.accessSecret');
     const refreshSecret = this.configService.get<string>('jwt.refreshSecret');
@@ -779,6 +790,9 @@ export class AuthService {
       targetCompanies = compRes.rows;
     }
 
+    if (!dto.slug && targetCompanies.length > 1) {
+      throw new BadRequestException('Enter your workspace code to sign in. Find it in your account invitation email.');
+    }
     if (targetCompanies.length === 0) {
       throw new UnauthorizedException('Invalid credentials');
     }

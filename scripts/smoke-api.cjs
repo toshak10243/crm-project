@@ -24,6 +24,7 @@ async function main(){
  const company={companyName:'Northstar Business Solutions',brandName:'Northstar CRM',email:'billing@example.test',phone:'+91 90000 00000',addressLine1:'42 Business Avenue',city:'Jaipur',state:'Rajasthan',pincode:'302001',country:'India',gstin:'08ABCDE1234F1Z5',bankName:'Example Bank',accountHolderName:'Northstar Business Solutions',accountNumber:'000000000000',ifscCode:'TEST0000000'};
  await tenant.query("INSERT INTO settings(key,value) VALUES('about_company',$1::jsonb)",[JSON.stringify(company)]);
  const leads=(await tenant.query("INSERT INTO leads(name,first_name,phone,email,assigned_to,remark) VALUES('Owner Lead','Owner','+919000000001','buyer@example.test',$1,'Awaiting quotation'),('Agent Lead','Agent','+919000000002','lead@example.test',$2,'Follow up tomorrow') RETURNING id",[owner,agent])).rows;
+ await other.query("INSERT INTO users(id,name,email,password_hash,role,must_change_password) VALUES($1,'Other Owner','owner@example.test',$2,'admin',false)",[owner,hash]);
  const otherLead=(await other.query("INSERT INTO leads(name) VALUES('Cross tenant secret') RETURNING id")).rows[0].id;
  process.env.JWT_ACCESS_SECRET=accessSecret;
  const finance=new FinanceService({getMasterPool:()=>master},{getPool:()=>tenant});
@@ -34,7 +35,7 @@ async function main(){
  const base=`http://localhost:${port}/api`;let ready=false;
  for(let index=0;index<40;index++){try{if((await fetch(base+'/health/live')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,500));}
  if(!ready)throw Error('API failed to start: '+fs.readFileSync(path.join(folder,'api.log'),'utf8').slice(-3500));
- async function request(url,token,options={}){const response=await fetch(base+url,{...options,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})}});const raw=await response.text();let data;try{data=JSON.parse(raw);}catch{data={message:raw.slice(0,150)};}return {response,data};}
+ async function request(url,token,options={}){const response=await fetch(base+url,{...options,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`} : {}),...options.headers}});const raw=await response.text();let data;try{data=JSON.parse(raw);}catch{data={message:raw.slice(0,150)};}return {response,data};}
  const login=await request('/auth/unified-login',null,{method:'POST',body:JSON.stringify({identifier:'owner@example.test',password:testPassword,slug:'review'})});assert.equal(login.response.status,200,JSON.stringify(login.data));
  let ownerToken=login.data.data.accessToken;const ownerRefresh=login.data.data.refreshToken;
  const agentToken=jwt.sign({sub:agent,role:'admin',dbName:names[1],companySlug:'review',type:'access',version:0},accessSecret,{expiresIn:'15m'});
@@ -123,6 +124,33 @@ async function main(){
  assert.equal((await request('/leads',viewerToken)).response.status,200);
  assert.equal((await request('/finance/invoices',viewerToken)).response.status,403);
  console.log('PASS: fixed default roles, custom permission grants/revocation, role-in-use protection and durable encrypted onboarding queue');
+ // Same user UUID/email in two databases must still produce isolated sessions.
+ assert.equal((await request('/auth/unified-login',null,{method:'POST',body:JSON.stringify({identifier:'owner@example.test',password:testPassword})})).response.status,400);
+ const otherLogin=await request('/auth/unified-login',null,{method:'POST',body:JSON.stringify({identifier:'owner@example.test',password:testPassword,slug:'other'})});
+ assert.equal(otherLogin.response.status,200,JSON.stringify(otherLogin.data));const otherToken=otherLogin.data.data.accessToken;
+ assert.equal(jwt.decode(otherToken).dbName,names[2]);assert.equal(jwt.decode(ownerToken).dbName,names[1]);
+ await other.query("INSERT INTO settings(key,value) VALUES('about_company',$1::jsonb)",[JSON.stringify({...company,companyName:'Other Company',logoUrl:'data:image/png;base64,b3RoZXI='})]);
+ const otherFinance=new FinanceService({getMasterPool:()=>master},{getPool:()=>other});
+ const otherInvoice=await otherFinance.createInvoice(other,owner,{title:'Other company document',client_name:'Other buyer',items:[{name:'Other service',qty:1,rate:20,tax_pct:0}]});
+ const otherQuote=await otherFinance.createQuotation(other,owner,{title:'Other company document',client_name:'Other buyer',items:[{name:'Other service',qty:1,rate:20,tax_pct:0}]});
+ for(const [token,ownLead,foreignLead] of [[ownerToken,leads[0].id,otherLead],[otherToken,otherLead,leads[0].id]]){
+  const list=await request('/leads',token,{headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'x-tenant-slug':token===ownerToken?'other':'review'}});
+  assert.equal(list.response.status,200);assert(list.data.data.records.some(row=>row.id===ownLead));assert(!list.data.data.records.some(row=>row.id===foreignLead));
+  assert.equal((await request('/leads/'+foreignLead,token,{method:'PATCH',body:JSON.stringify({remark:'Cross-company write'})})).response.ok,false);
+ }
+ for(const [kind,a,b] of [['invoices',invoice,otherInvoice],['quotations',quote,otherQuote]]){
+  assert.equal((await request('/finance/'+kind+'/'+b.id,ownerToken)).response.status,403);
+  assert.equal((await request('/finance/'+kind+'/'+a.id,otherToken)).response.status,403);
+  const publicOther=await request('/finance/'+kind+'/public/'+b.public_token);assert.equal(publicOther.response.status,200);assert.equal(publicOther.data.data.company.companyName,'Other Company');
+ }
+ assert.equal((await request('/settings/about-company',otherToken)).data.data.companyName,'Other Company');
+ assert.equal((await request('/settings/about-company',ownerToken)).data.data.companyName,company.companyName);
+ const otherIntegrations=await request('/integrations',otherToken);assert.equal(otherIntegrations.response.status,200);assert(!JSON.stringify(otherIntegrations.data).includes('123'));
+ assert.equal((await request('/notifications',otherToken)).data.data.records.some(row=>row.id===notice.id),false);
+ await request('/notifications/'+notice.id+'/read',otherToken,{method:'PATCH'});
+ const mismatch=jwt.sign({sub:owner,role:'admin',dbName:names[1],companySlug:'other',type:'access',version:0},accessSecret,{expiresIn:'15m'});
+ assert.equal((await request('/leads',mismatch)).response.status,401);
+ console.log('PASS: two-company actual logins with matching user IDs/emails, header spoof rejection, bidirectional lead/document isolation, seller/logo settings, integration and inbox separation');
  const publicInvoice=await request('/finance/invoices/public/'+invoice.public_token);assert.equal(publicInvoice.response.status,200);assert.equal(publicInvoice.data.data.company.companyName,company.companyName);
  const publicQuote=await request('/finance/quotations/public/'+quote.public_token);assert.equal(publicQuote.response.status,200);
  await master.query("UPDATE companies SET is_active=false WHERE slug='review'");assert.equal((await request('/leads',ownerToken)).response.status,401);assert.equal((await request('/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:ownerRefresh})})).response.status,401);
@@ -130,6 +158,18 @@ async function main(){
  await master.query("UPDATE companies SET plan='expired' WHERE slug='review'");
  assert.equal((await request('/auth/unified-login',null,{method:'POST',body:JSON.stringify({identifier:'owner@example.test',password:testPassword,slug:'review'})})).response.status,401);
  await master.query("UPDATE companies SET plan='active' WHERE slug='review'");
+ // Fail the replacement insert after token deletion: transaction must restore the old token.
+ await tenant.query("CREATE FUNCTION review_fail_refresh() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Simulated storage failure'; END $$; CREATE TRIGGER review_fail_refresh BEFORE INSERT ON user_tokens FOR EACH ROW EXECUTE FUNCTION review_fail_refresh()");
+ assert.equal((await request('/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:ownerRefresh})})).response.status,503);
+ assert.equal((await tenant.query('SELECT COUNT(*)::int AS count FROM user_tokens WHERE token_hash=$1',[crypto.createHash('sha256').update(ownerRefresh).digest('hex')])).rows[0].count,1);
+ await tenant.query('DROP TRIGGER review_fail_refresh ON user_tokens; DROP FUNCTION review_fail_refresh()');
+ const platformLogin=await request('/super-admin/auth/login',null,{method:'POST',body:JSON.stringify({identifier:'platform@example.test',password:testPassword})});
+ assert.equal(platformLogin.response.status,200,JSON.stringify(platformLogin.data));const platformRefresh=platformLogin.data.data.refreshToken;
+ await master.query("CREATE FUNCTION review_fail_refresh() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Simulated storage failure'; END $$; CREATE TRIGGER review_fail_refresh BEFORE INSERT ON super_admin_tokens FOR EACH ROW EXECUTE FUNCTION review_fail_refresh()");
+ assert.equal((await request('/super-admin/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:platformRefresh})})).response.status,503);
+ await master.query('DROP TRIGGER review_fail_refresh ON super_admin_tokens; DROP FUNCTION review_fail_refresh()');
+ assert.equal((await request('/super-admin/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:platformRefresh})})).response.status,200);
+ console.log('PASS: tenant and platform refresh storage failures return 503, rollback token consumption and allow retry');
  const refreshed=await request('/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:ownerRefresh})});assert.equal(refreshed.response.status,200);ownerToken=refreshed.data.data.accessToken;
  assert.equal((await request('/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:ownerRefresh})})).response.status,401);
  fs.writeFileSync(path.join(folder,'fixture.json'),JSON.stringify({base,owner:{id:owner,name:'Review Admin',email:'owner@example.test',role:'admin',companySlug:'review'},ownerToken,refreshToken:refreshed.data.data.refreshToken,agent:{id:agent,name:'Review Agent',email:'agent@example.test',role:'sales_executive',companySlug:'review'},agentToken,invoice:invoice.public_token,quote:quote.public_token,testPassword}));

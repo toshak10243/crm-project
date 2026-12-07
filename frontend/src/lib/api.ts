@@ -23,12 +23,13 @@ api.interceptors.request.use(config => {
 let refreshing: { token: string; promise: Promise<string> } | null = null;
 async function coordinatedRefresh(token: string, isSuperAdmin: boolean): Promise<string> {
   const userId = useAuthStore.getState().user?.id;
+  const companySlug = useAuthStore.getState().user?.companySlug;
   const rotate = async () => {
     // Another tab may have rotated this single-use token while we waited.
     await useAuthStore.persist.rehydrate();
     const current = useAuthStore.getState();
     if (current.refreshToken !== token) {
-      if (current.accessToken && current.refreshToken && current.user?.id === userId && current.isSuperAdmin === isSuperAdmin) return current.accessToken;
+      if (current.accessToken && current.refreshToken && current.user?.id === userId && current.user?.companySlug === companySlug && current.isSuperAdmin === isSuperAdmin) return current.accessToken;
       throw new Error('Session changed while waiting to refresh');
     }
     return refreshSession(token, isSuperAdmin);
