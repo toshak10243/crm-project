@@ -1,10 +1,10 @@
 import {processDocumentMail} from '../finance/document-mail';
-import {permitted} from '../../common/security/role-permissions';
+import {permitted,resolveRole} from '../../common/security/role-permissions';
 import {isOwner} from '../../common/security/access-policy';
 import {ForbiddenException} from '@nestjs/common';
 import {createHash} from 'crypto';
 import {RolesController} from './roles.controller';
-import { Module,Controller,Get,Patch,Body,Param,Query,UseGuards,Injectable,Logger,BadRequestException } from '@nestjs/common';
+import { Module,Controller,Get,Patch,Body,Param,Query,UseGuards,Injectable,Logger,BadRequestException,ConflictException,NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Pool } from 'pg';
 import { JwtGuard } from '../../common/guards/jwt.guard';
@@ -16,14 +16,29 @@ import { IntegrationsService } from '../integrations/integrations.service';
 
 @Controller('profile') @UseGuards(JwtGuard)
 export class ProfileController {
+ constructor(private readonly db:DbManagerService){}
  @Get('assignees') async assignees(@CurrentDb()pool:Pool,@CurrentUser()user:any,@Query('kind')kind:string){if(!['quotations','invoices'].includes(kind)||!permitted(user,kind+'.assign'))throw new ForbiddenException();return {data:(await pool.query('SELECT id,name,role FROM users WHERE is_active=true AND ($1::boolean OR crm_in_scope($2,id)) ORDER BY name',[isOwner(user),user.id])).rows};}
 
- @Get() async get(@CurrentDb()pool:Pool,@CurrentUser()user:any){return {data:(await pool.query('SELECT id,name,email,phone,role,avatar_url,manager_id FROM users WHERE id=$1',[user.id])).rows[0]};}
+ @Get() async get(@CurrentDb()pool:Pool,@CurrentUser()user:any){
+  const profile=(await pool.query(`SELECT u.id,u.name,u.email,u.username,u.phone,u.role,u.avatar_url,u.manager_id,u.branch_id,u.department_id,u.is_active,u.created_at,u.updated_at,u.last_login_at,
+   manager.name AS manager_name,b.name AS branch_name,b.code AS branch_code,d.name AS department_name,creator.name AS created_by_name
+   FROM users u LEFT JOIN users manager ON manager.id=u.manager_id LEFT JOIN branches b ON b.id=u.branch_id LEFT JOIN departments d ON d.id=u.department_id LEFT JOIN users creator ON creator.id=u.created_by
+   WHERE u.id=$1 AND u.is_active=true`,[user.id])).rows[0];
+  if(!profile)throw new NotFoundException('Profile not found');
+  const company=(await this.db.getMasterPool().query('SELECT name,slug FROM companies WHERE db_name=$1 AND slug=$2',[user.dbName,user.companySlug])).rows[0];
+  const role=await resolveRole(pool,profile.role);
+  return {data:{...profile,role_label:role.label,scope:role.scope,company_name:company?.name || '',company_slug:company?.slug || user.companySlug}};
+ }
  @Patch() async update(@CurrentDb()pool:Pool,@CurrentUser()user:any,@Body()body:Record<string,unknown>){
+  if(!body||typeof body!=='object'||Array.isArray(body))throw new BadRequestException('Invalid profile details');
   if(Object.keys(body).some(k=>!['name','phone','avatar_url'].includes(k)))throw new BadRequestException('Only name, phone and profile photo may be changed here');
   if(typeof body.name!=='string'||!body.name.trim()||body.name.length>150||typeof body.phone!=='string'||body.phone.length>20)throw new BadRequestException('Check profile name and phone');
-  const photo=body.avatar_url || '';if(typeof photo!=='string'||photo.length>1400000||(photo && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(photo)))throw new BadRequestException('Upload a PNG, JPEG or WebP profile photo smaller than 1 MB');
-  await pool.query('UPDATE users SET name=$1,phone=$2,avatar_url=$3,updated_at=NOW() WHERE id=$4',[body.name.trim(),body.phone.trim() || null,photo||null,user.id]);return this.get(pool,user);
+  const phone=(body.phone as string).trim();
+  if(phone&&!/^\+?[0-9][0-9 ()-]{5,19}$/.test(phone))throw new BadRequestException('Enter a valid phone number with 6 to 20 characters');
+  const photo=body.avatar_url ?? '';if(typeof photo!=='string'||photo.length>1400000||(photo && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(photo)))throw new BadRequestException('Upload a PNG, JPEG or WebP profile photo smaller than 1 MB');
+  try{await pool.query('UPDATE users SET name=$1,phone=$2,avatar_url=$3,updated_at=NOW() WHERE id=$4',[body.name.trim(),phone || null,photo||null,user.id]);}
+  catch(error){if((error as {code?:string}).code==='23505')throw new ConflictException('This phone number is already used by another team member');throw error;}
+  return this.get(pool,user);
  }
 }
 @Controller('notifications') @UseGuards(JwtGuard)

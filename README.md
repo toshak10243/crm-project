@@ -36,3 +36,7 @@ Quotation and invoice forms save a Classic GST / Tally or Detailed proposal temp
 ## Local-only files
 
 `.env`, `.backups/`, `.local-credentials/`, `.tmp-review/`, build output and dependencies stay out of Git. The supplied `admn.digiinksolutions.com/` PHP reference is ignored because it contains server configuration; CRM runs on the React/Nest stack. Retired duplicate pages, old standalone seed scripts and root SQL snapshots were archived locally before removal. Active migrations remain under `backend/src/sql/`.
+
+## Profile
+
+My profile provides editable name, phone and photo with read-only account/workspace/team details. See [profile behavior and verification](docs/profile.md).

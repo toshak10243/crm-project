@@ -10,3 +10,6 @@ frontend-lint-results.json
 /admn.digiinksolutions.com/
 # Generated TypeScript incremental build state
 *.tsbuildinfo
+
+# Root tooling cache/dependencies
+/node_modules/

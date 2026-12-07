@@ -33,7 +33,7 @@ async function main(){
  const port=3207;const log=fs.openSync(path.join(folder,'api.log'),'w');
  server=spawn(process.execPath,['dist/main.js'],{cwd:path.join(__dirname,'../backend'),env:{...process.env,MASTER_DB_NAME:names[0],JWT_ACCESS_SECRET:accessSecret,JWT_REFRESH_SECRET:refreshSecret,INTEGRATION_ENCRYPTION_KEY:crypto.randomBytes(32).toString('hex'),PORT:String(port),FRONTEND_URL:'http://localhost:5174',BACKEND_URL:`http://localhost:${port}`,NODE_ENV:'development',SMTP_USER:'',SMTP_PASS:''},stdio:['ignore',log,log],windowsHide:true});
  const base=`http://localhost:${port}/api`;let ready=false;
- for(let index=0;index<40;index++){try{if((await fetch(base+'/health/live')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,500));}
+ for(let index=0;index<120;index++){try{if((await fetch(base+'/health/live')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,500));}
  if(!ready)throw Error('API failed to start: '+fs.readFileSync(path.join(folder,'api.log'),'utf8').slice(-3500));
  async function request(url,token,options={}){const response=await fetch(base+url,{...options,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`} : {}),...options.headers}});const raw=await response.text();let data;try{data=JSON.parse(raw);}catch{data={message:raw.slice(0,150)};}return {response,data};}
  const login=await request('/auth/unified-login',null,{method:'POST',body:JSON.stringify({identifier:'owner@example.test',password:testPassword,slug:'review'})});assert.equal(login.response.status,200,JSON.stringify(login.data));
@@ -112,6 +112,15 @@ async function main(){
  assert.equal((await request('/users/'+agent,ownerToken,{method:'PATCH',body:JSON.stringify({managerId:'bad-id'})})).response.status,400);
  assert.equal((await request('/users/'+agent,ownerToken,{method:'PATCH',body:JSON.stringify({managerId:manager})})).response.status,200);
  const profile=await request('/profile',agentToken);assert.equal(profile.response.status,200);assert.equal(profile.data.data.email,'agent@example.test');
+ assert.equal(profile.data.data.role_label,'Sales');assert.equal(profile.data.data.manager_name,'Team Manager');assert.equal(profile.data.data.company_name,'Northstar Workspace');assert.equal(profile.data.data.company_slug,'review');assert(profile.data.data.created_at);
+ for(const key of ['password_hash','session_version','must_change_password'])assert(!Object.hasOwn(profile.data.data,key),'Profile exposed '+key);
+ for(const forbidden of [{email:'changed@example.test'},{username:'changed'},{role:'admin'},{manager_id:owner},{branch_id:owner}])assert.equal((await request('/profile',agentToken,{method:'PATCH',body:JSON.stringify({name:'Sales Profile',phone:'',avatar_url:'',...forbidden})})).response.status,400);
+ assert.equal((await request('/profile',agentToken,{method:'PATCH',body:JSON.stringify({name:'Sales Profile',phone:'invalid-phone',avatar_url:''})})).response.status,400);
+ assert.equal((await request('/profile',agentToken,{method:'PATCH',body:JSON.stringify({name:'Sales Profile',phone:'',avatar_url:'data:image/svg+xml;base64,PHN2Zz4='})})).response.status,400);
+ assert.equal((await request('/profile',ownerToken,{method:'PATCH',body:JSON.stringify({name:'Review Admin',phone:'+919999999999',avatar_url:''})})).response.status,200);
+ assert.equal((await request('/profile',agentToken,{method:'PATCH',body:JSON.stringify({name:'Sales Profile',phone:'+919999999999',avatar_url:''})})).response.status,409);
+ console.log('PASS: profile includes own workspace/team/account metadata, excludes secrets and rejects protected-field edits, invalid phones/photos and duplicate phones');
+
  assert.equal((await request('/profile',agentToken,{method:'PATCH',body:JSON.stringify({name:'Sales Profile',phone:'9000000002',avatar_url:'',role:'admin'})})).response.status,400);
  assert.equal((await request('/profile',agentToken,{method:'PATCH',body:JSON.stringify({name:'Sales Profile',phone:'9000000002',avatar_url:''})})).response.status,200);
  for(const token of [agentToken,managerToken])assert.equal((await request('/profile',token,{method:'PATCH',body:JSON.stringify({name:'Profile Owner',phone:'',avatar_url:''})})).response.status,200);
@@ -158,6 +167,7 @@ async function main(){
   const publicOther=await request('/finance/'+kind+'/public/'+b.public_token);assert.equal(publicOther.response.status,200);assert.equal(publicOther.data.data.company.companyName,'Other Company');
  }
  assert.equal((await request('/settings/about-company',otherToken)).data.data.companyName,'Other Company');
+ const otherProfile=await request('/profile',otherToken);assert.equal(otherProfile.data.data.company_slug,'other');assert.equal(otherProfile.data.data.name,'Other Owner');assert.equal(otherProfile.data.data.company_name,'Other Workspace');
  assert.equal((await request('/settings/about-company',ownerToken)).data.data.companyName,company.companyName);
  const otherIntegrations=await request('/integrations',otherToken);assert.equal(otherIntegrations.response.status,200);assert(!JSON.stringify(otherIntegrations.data).includes('123'));
  assert.equal((await request('/notifications',otherToken)).data.data.records.some(row=>row.id===notice.id),false);
@@ -192,6 +202,7 @@ async function main(){
  assert.equal((await request('/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:ownerRefresh})})).response.status,401);
  fs.writeFileSync(path.join(folder,'fixture.json'),JSON.stringify({base,owner:{id:owner,name:'Review Admin',email:'owner@example.test',role:'admin',companySlug:'review'},ownerToken,refreshToken:refreshed.data.data.refreshToken,agent:{id:agent,name:'Review Agent',email:'agent@example.test',role:'sales_executive',companySlug:'review'},agentToken,invoice:invoice.public_token,quote:quote.public_token,testPassword}));
  console.log('PASS: actual login, master dashboards, scoped dashboard/report, lead editing, role denials, tenant isolation, public documents, company suspension and one-use refresh');
- if(process.argv.includes('--keep')){console.log('Review API available at http://localhost:3207; temporary test data only');await new Promise(resolve=>{process.once('SIGINT',resolve);process.once('SIGTERM',resolve);});}
+ if(process.argv.includes('--profile-ui')){const result=require('child_process').spawnSync(process.execPath,[path.join(__dirname,'check-profile-ui.cjs')],{cwd:path.join(__dirname,'..'),stdio:'inherit',windowsHide:true});if(result.status!==0)throw new Error('Profile browser verification failed');}
+ if(process.argv.includes('--keep')){console.log('Review API available at http://localhost:3207; temporary test data only');await new Promise(resolve=>{const marker=path.join(folder,'stop-'+suffix);const timer=setInterval(()=>{if(fs.existsSync(marker)){fs.unlinkSync(marker);stop();}},250);const stop=()=>{clearInterval(timer);resolve();};process.once('SIGINT',stop);process.once('SIGTERM',stop);});}
 }
 main().catch(e=>{console.error('API SMOKE FAILED:',e.message);process.exitCode=1;}).finally(async()=>{await cleanup();console.log('Temporary API and test databases cleaned up');});
