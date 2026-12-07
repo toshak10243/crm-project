@@ -1,3 +1,5 @@
+import { assertAssignment,isOwner,TenantUser } from '../../common/security/access-policy';
+import { ForbiddenException,NotFoundException } from '@nestjs/common';
 import {
   Controller,
   Get,
@@ -19,6 +21,22 @@ import { Pool } from 'pg';
 export class FinanceController {
   constructor(private readonly financeService: FinanceService) {}
 
+  private async access(pool:Pool,kind:'quotations'|'invoices',id:string,user:TenantUser){
+    const row=(await pool.query(`SELECT d.id FROM ${kind} d LEFT JOIN leads l ON l.id=d.lead_id WHERE d.id=$1 AND d.is_deleted=false AND ($2::boolean OR crm_in_scope($3,COALESCE(d.assigned_to,l.assigned_to,d.created_by)))`,[id,isOwner(user),user.id])).rows[0];
+    if(!row)throw new ForbiddenException('Document is outside your assigned team');
+  }
+  private async prepare(pool:Pool,user:TenantUser,body:any){
+    if(body.lead_id){const lead=(await pool.query('SELECT assigned_to FROM leads WHERE id=$1 AND is_deleted=false AND ($2::boolean OR crm_in_scope($3,assigned_to))',[body.lead_id,isOwner(user),user.id])).rows[0];if(!lead)throw new ForbiddenException('Lead is outside your assigned team');body.assigned_to=body.assigned_to || lead.assigned_to || user.id;}
+    else body.assigned_to=body.assigned_to || user.id;
+    await assertAssignment(pool,user,body.assigned_to);
+  }
+  @Patch(':kind/:id/assign') @UseGuards(JwtGuard)
+  async assign(@CurrentDb()pool:Pool,@CurrentUser()user:TenantUser,@Param('kind')kind:string,@Param('id')id:string,@Body('assigned_to')target:string){
+    if(!['quotations','invoices'].includes(kind))throw new NotFoundException();
+    if(!isOwner(user)&&user.role!=='manager')throw new ForbiddenException('Only administrators and managers can reassign documents');
+    await this.access(pool,kind as 'quotations'|'invoices',id,user);await assertAssignment(pool,user,target);
+    await pool.query(`UPDATE ${kind} SET assigned_to=$1,updated_at=NOW() WHERE id=$2`,[target,id]);return {success:true};
+  }
   // ==========================================
   // PUBLIC ENDPOINTS (No login required)
   // Used by clients via shared web links
@@ -68,6 +86,7 @@ export class FinanceController {
   @UseGuards(JwtGuard)
   async getQuotations(
     @CurrentDb() pool: Pool,
+    @CurrentUser() user: TenantUser,
     @Query('search') search?: string,
     @Query('status') status?: string,
     @Query('leadId') leadId?: string,
@@ -75,6 +94,7 @@ export class FinanceController {
     @Query('limit') limit?: string
   ) {
     const result = await this.financeService.getQuotations(pool, {
+      actorId: isOwner(user) ? undefined : user.id,
       search,
       status,
       leadId,
@@ -86,7 +106,8 @@ export class FinanceController {
 
   @Get('quotations/:id')
   @UseGuards(JwtGuard)
-  async getQuotationById(@CurrentDb() pool: Pool, @Param('id') id: string) {
+  async getQuotationById(@CurrentDb() pool: Pool, @Param('id') id: string, @CurrentUser() user:TenantUser) {
+    await this.access(pool,'quotations',id,user);
     const result = await this.financeService.getQuotationById(pool, id);
     return { success: true, data: result };
   }
@@ -98,6 +119,7 @@ export class FinanceController {
     @CurrentUser() user: any,
     @Body() body: any
   ) {
+    await this.prepare(pool,user,body);
     const result = await this.financeService.createQuotation(pool, user.id, body);
     return { success: true, data: result, message: 'Quotation created successfully' };
   }
@@ -105,17 +127,23 @@ export class FinanceController {
   @Patch('quotations/:id')
   @UseGuards(JwtGuard)
   async updateQuotation(
+    @CurrentUser() user: TenantUser,
     @CurrentDb() pool: Pool,
     @Param('id') id: string,
     @Body() body: any
   ) {
+    await this.access(pool,'quotations',id,user);
+    delete body.assigned_to;
+    if(body.lead_id) await this.prepare(pool,user,body);
     const result = await this.financeService.updateQuotation(pool, id, body);
     return { success: true, data: result, message: 'Quotation updated successfully' };
   }
 
   @Delete('quotations/:id')
   @UseGuards(JwtGuard)
-  async deleteQuotation(@CurrentDb() pool: Pool, @Param('id') id: string) {
+  async deleteQuotation(@CurrentDb() pool: Pool, @Param('id') id: string, @CurrentUser()user:TenantUser) {
+    if(!isOwner(user))throw new ForbiddenException('Only administrators can delete documents');
+    await this.access(pool,'quotations',id,user);
     const result = await this.financeService.deleteQuotation(pool, id);
     return { success: true, data: result };
   }
@@ -127,6 +155,7 @@ export class FinanceController {
     @CurrentUser() user: any,
     @Param('id') id: string
   ) {
+    await this.access(pool,'quotations',id,user);
     const result = await this.financeService.convertQuotationToInvoice(pool, user.id, id);
     return { success: true, data: result };
   }
@@ -137,6 +166,7 @@ export class FinanceController {
   @UseGuards(JwtGuard)
   async getInvoices(
     @CurrentDb() pool: Pool,
+    @CurrentUser() user: TenantUser,
     @Query('search') search?: string,
     @Query('status') status?: string,
     @Query('leadId') leadId?: string,
@@ -144,6 +174,7 @@ export class FinanceController {
     @Query('limit') limit?: string
   ) {
     const result = await this.financeService.getInvoices(pool, {
+      actorId: isOwner(user) ? undefined : user.id,
       search,
       status,
       leadId,
@@ -155,7 +186,8 @@ export class FinanceController {
 
   @Get('invoices/:id')
   @UseGuards(JwtGuard)
-  async getInvoiceById(@CurrentDb() pool: Pool, @Param('id') id: string) {
+  async getInvoiceById(@CurrentDb() pool: Pool, @Param('id') id: string, @CurrentUser() user:TenantUser) {
+    await this.access(pool,'invoices',id,user);
     const result = await this.financeService.getInvoiceById(pool, id);
     return { success: true, data: result };
   }
@@ -167,6 +199,7 @@ export class FinanceController {
     @CurrentUser() user: any,
     @Body() body: any
   ) {
+    await this.prepare(pool,user,body);
     const result = await this.financeService.createInvoice(pool, user.id, body);
     return { success: true, data: result, message: 'Invoice created successfully' };
   }
@@ -179,13 +212,16 @@ export class FinanceController {
     @Param('id') id: string,
     @Body() body: { amount: number; payment_mode: string; transaction_id?: string; notes?: string; idempotency_key?: string }
   ) {
+    await this.access(pool,'invoices',id,user);
     const result = await this.financeService.recordInvoicePayment(pool, id, body, user.id);
     return { success: true, data: result, message: 'Payment recorded successfully' };
   }
 
   @Delete('invoices/:id')
   @UseGuards(JwtGuard)
-  async deleteInvoice(@CurrentDb() pool: Pool, @Param('id') id: string) {
+  async deleteInvoice(@CurrentDb() pool: Pool, @Param('id') id: string, @CurrentUser()user:TenantUser) {
+    if(!isOwner(user))throw new ForbiddenException('Only administrators can delete documents');
+    await this.access(pool,'invoices',id,user);
     const result = await this.financeService.deleteInvoice(pool, id);
     return { success: true, data: result };
   }

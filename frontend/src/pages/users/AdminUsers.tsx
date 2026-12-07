@@ -10,6 +10,7 @@ interface AdminUserItem {
   email: string;
   phone?: string;
   role: string;
+  manager_id?: string;
   branch_id?: string;
   branch_name?: string;
   created_at?: string;
@@ -29,6 +30,9 @@ const AdminUsersPage: React.FC = () => {
   const [activeUser, setActiveUser] = useState<AdminUserItem | null>(null);
 
   // Form Fields matching Screenshot 2 & 3
+  const [formRole,setFormRole]=useState('sales_executive');
+  const [formManagerId,setFormManagerId]=useState('');
+  const {data:managerOptions=[]}=useQuery<AdminUserItem[]>({queryKey:['team-manager-options'],queryFn:async()=>(await api.get('/users',{params:{role:'manager',isActive:true,limit:500}})).data.data});
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formPassword, setFormPassword] = useState('');
@@ -69,6 +73,7 @@ const AdminUsersPage: React.FC = () => {
   // Open Add Modal
   const openAddModal = () => {
     setActiveUser(null);
+    setFormRole('sales_executive');setFormManagerId('');
     setFormName('');
     setFormEmail('');
     setFormPassword('');
@@ -80,6 +85,7 @@ const AdminUsersPage: React.FC = () => {
   // Open Edit Modal
   const openEditModal = (user: AdminUserItem) => {
     setActiveUser(user);
+    setFormRole(user.role);setFormManagerId(user.manager_id || '');
     setFormName(user.name || '');
     setFormEmail(user.email || '');
     setFormPassword(''); // Password is not shown for security, admin can type new password directly without old password
@@ -91,6 +97,7 @@ const AdminUsersPage: React.FC = () => {
   const closeModal = () => {
     setModalMode(null);
     setActiveUser(null);
+    setFormRole('sales_executive');setFormManagerId('');
     setFormName('');
     setFormEmail('');
     setFormPassword('');
@@ -104,9 +111,10 @@ const AdminUsersPage: React.FC = () => {
       const res = await api.post('/users', payload);
       return res.data;
     },
-    onSuccess: () => {
+    onSuccess: (response) => {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-      setAlertMessage({ text: 'Admin user created successfully', type: 'success' });
+      queryClient.invalidateQueries({queryKey:['team-manager-options']});
+      setAlertMessage({ text: response.data?.temporary_password ? `Team member created. Temporary password: ${response.data.temporary_password}` : 'Team member created. Use the temporary password you entered.', type: 'success' });
       closeModal();
     },
     onError: (err: any) => {
@@ -125,7 +133,8 @@ const AdminUsersPage: React.FC = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-      setAlertMessage({ text: 'Admin user updated successfully', type: 'success' });
+      void queryClient.invalidateQueries({queryKey:['team-manager-options']});
+      setAlertMessage({ text: 'Team member updated successfully', type: 'success' });
       closeModal();
     },
     onError: (err: any) => {
@@ -162,6 +171,7 @@ const AdminUsersPage: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if(formPassword && (formPassword.length<12 || formPassword.length>128)){setAlertMessage({text:'Password must contain 12?128 characters',type:'error'});return;}
     if (!formName.trim() || !formEmail.trim()) {
       alert('Name and Email are required');
       return;
@@ -173,7 +183,8 @@ const AdminUsersPage: React.FC = () => {
         email: formEmail.trim(),
         phone: formPhone.trim() || null,
         branchId: formBranchId || null,
-        role: 'manager',
+        role: formRole,
+        managerId: ['manager','admin','extra_admin'].includes(formRole)?'':formManagerId,
       };
       if (formPassword.trim()) {
         payload.password = formPassword.trim();
@@ -185,6 +196,7 @@ const AdminUsersPage: React.FC = () => {
         email: formEmail.trim(),
         phone: formPhone.trim() || null,
         branchId: formBranchId || null,
+        role: formRole,managerId: ['manager','admin','extra_admin'].includes(formRole)?'':formManagerId,
       };
       // Direct password update from admin side without asking for old password
       if (formPassword.trim()) {
@@ -243,13 +255,13 @@ const AdminUsersPage: React.FC = () => {
             onClick={openAddModal}
             className="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-[#003884] hover:bg-[#002b66] rounded-lg transition-colors shadow-sm whitespace-nowrap"
           >
-            + Add Admin
+            + Add team member
           </button>
         </div>
 
-        {/* Section Header: Admin User & Rows per page matching Screenshot 1 */}
+        {/* Section Header: Team member & Rows per page matching Screenshot 1 */}
         <div className="flex items-center justify-between pt-2">
-          <h2 className="text-xl font-bold text-slate-800">Admin User</h2>
+          <h2 className="text-xl font-bold text-slate-800">Team member</h2>
           <div className="flex items-center gap-2 text-xs text-slate-600">
             <span>Rows per page:</span>
             <select
@@ -268,7 +280,7 @@ const AdminUsersPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Admin User Table matching Screenshot 1 */}
+        {/* Team member Table matching Screenshot 1 */}
         <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-700 whitespace-nowrap">
             <thead className="bg-[#f8fafc] text-slate-600 uppercase text-[11px] font-bold border-b border-slate-200 tracking-wider">
@@ -287,7 +299,7 @@ const AdminUsersPage: React.FC = () => {
               {isLoading ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-slate-400">
-                    Loading admin users...
+                    Loading team members...
                   </td>
                 </tr>
               ) : users.length === 0 ? (
@@ -316,7 +328,7 @@ const AdminUsersPage: React.FC = () => {
                         {/* Edit Button (Green) */}
                         <button
                           onClick={() => openEditModal(u)}
-                          title="Edit Admin User"
+                          title="Edit Team member"
                           className="text-emerald-700 hover:text-emerald-800 transition-colors p-1"
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -332,7 +344,7 @@ const AdminUsersPage: React.FC = () => {
                         {/* Delete Button (Red) */}
                         <button
                           onClick={() => handleDelete(u)}
-                          title="Delete Admin User"
+                          title="Delete Team member"
                           className="text-rose-600 hover:text-rose-700 transition-colors p-1"
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -381,15 +393,16 @@ const AdminUsersPage: React.FC = () => {
         {/* ======================================================== */}
         {modalMode && createPortal(
           <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4 animate-in fade-in">
-            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200">
+            <div role="dialog" aria-modal="true" aria-labelledby="team-member-dialog-title" className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden border border-slate-200">
               {/* Dark Blue Header matching Screenshot 2 & 3 */}
-              <div className="bg-[#003884] px-6 py-4 flex items-center justify-between text-white">
-                <h3 className="font-bold text-base tracking-tight">
-                  {modalMode === 'add' ? 'Add Admin' : 'Update Admin'}
+              <div className="bg-[#003884] px-6 py-4 shrink-0 flex items-center justify-between text-white">
+                <h3 id="team-member-dialog-title" className="font-bold text-base tracking-tight">
+                  {modalMode === 'add' ? 'Add team member' : 'Update team member'}
                 </h3>
                 <button
                   type="button"
                   onClick={closeModal}
+                  aria-label="Close team member form"
                   className="text-white/80 hover:text-white text-xl leading-none"
                 >
                   ✕
@@ -397,7 +410,8 @@ const AdminUsersPage: React.FC = () => {
               </div>
 
               {/* Form Body matching Screenshot 2 & 3 */}
-              <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
+              <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col text-xs">
+                <div className="grid min-h-0 grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-4 sm:grid-cols-2 sm:p-6">
                 {/* Name */}
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1.5">Name</label>
@@ -453,6 +467,8 @@ const AdminUsersPage: React.FC = () => {
                   />
                 </div>
 
+                <label className="block font-semibold text-slate-700">Role<select value={formRole} onChange={e=>{setFormRole(e.target.value);setFormManagerId('');}} className="block w-full border rounded-lg p-3 mt-1"><option value="manager">Manager</option><option value="sales_executive">Sales representative</option><option value="agent">User / agent</option><option value="counselor">Counselor</option><option value="telecaller">Telecaller</option><option value="admin">Administrator</option><option value="extra_admin">Additional administrator</option><option value="accountant">Accountant</option></select></label>
+                {!['manager','admin','extra_admin'].includes(formRole)&&<label className="block font-semibold text-slate-700">Reports to manager<select value={formManagerId} onChange={e=>setFormManagerId(e.target.value)} className="block w-full border rounded-lg p-3 mt-1"><option value="">No manager / direct admin</option>{managerOptions.filter(m=>m.id!==activeUser?.id).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
                 {/* Branch */}
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1.5">Branch</label>
@@ -470,8 +486,9 @@ const AdminUsersPage: React.FC = () => {
                   </select>
                 </div>
 
+                </div>
                 {/* Footer Buttons: Close & Add/Update matching Screenshot 2 & 3 */}
-                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-100 bg-white px-4 py-4 sm:px-6">
                   <button
                     type="button"
                     onClick={closeModal}

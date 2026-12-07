@@ -1,4 +1,3 @@
-import IntegrationsPanel from '../../components/settings/IntegrationsPanel';
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -379,7 +378,6 @@ const SettingsPage: React.FC = () => {
           {/* ======================================================== */}
           {/* SECTION 0: ABOUT COMPANY & COMPLETE BUSINESS PROFILE       */}
           {/* ======================================================== */}
-          <IntegrationsPanel />
           <section id="sec-about" className="scroll-mt-20">
             <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden">
               {/* Clean White Card Header */}

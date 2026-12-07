@@ -1,3 +1,4 @@
+import { ForbiddenException,BadRequestException } from '@nestjs/common';
 import {
   Controller,
   Get,
@@ -17,7 +18,7 @@ import { JwtGuard } from '../../common/guards/jwt.guard';
 import { CurrentDb } from '../../common/decorators/current-db.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Pool } from 'pg';
-import { isOwner, scopeLeadFilters } from '../../common/security/access-policy';
+import { assertAssignment, isOwner, scopeLeadFilters } from '../../common/security/access-policy';
 
 @Controller('leads')
 @UseGuards(JwtGuard)
@@ -46,7 +47,7 @@ export class LeadsController {
   @Get('options')
   async getOptions(@CurrentDb() dbPool: Pool, @CurrentUser() user: any) {
     const options = await this.leadsService.getFormOptions(dbPool);
-    if (!isOwner(user)) options.counselors = options.counselors.filter(person => person.id === user.id);
+    if (!isOwner(user)) { const allowed=await dbPool.query('SELECT id FROM users WHERE crm_in_scope($1,id)',[user.id]); options.counselors=options.counselors.filter(person=>allowed.rows.some(row=>row.id===person.id)); }
     return {
       data: options,
       message: 'Lead form options fetched successfully',
@@ -85,7 +86,8 @@ export class LeadsController {
     @CurrentUser() user: any,
     @Body() dto: CreateLeadDto,
   ) {
-    if (!isOwner(user)) { dto.assigned_to = user.id; dto.branch_id = user.branchId; }
+    if (!isOwner(user)) { dto.assigned_to = user.role==='manager' ? dto.assigned_to || user.id : user.id; dto.branch_id = user.branchId; }
+    if (dto.assigned_to) await assertAssignment(dbPool,user,dto.assigned_to);
     const lead = await this.leadsService.createLead(dbPool, dto, user.id);
     return {
       data: lead,
@@ -101,11 +103,18 @@ export class LeadsController {
     @CurrentUser() user: any,
     @Body() body: any,
   ) {
-    const res = await this.leadsService.bulkUpdate(dbPool, body, user.id);
-    return {
-      data: res,
-      message: res.message || 'Bulk operation completed',
-    };
+    if(!Array.isArray(body.lead_ids)||!body.lead_ids.length||body.lead_ids.length>500)throw new BadRequestException('Select between 1 and 500 leads');
+    if(!isOwner(user)&&(user.role!=='manager'||!['assign','followup','status'].includes(body.action)))throw new ForbiddenException('Bulk action is not permitted');
+    const connection=await dbPool.connect();
+    try{
+      await connection.query('BEGIN');
+      const locked=await connection.query('SELECT id FROM leads WHERE id=ANY($1::uuid[]) AND is_deleted=false FOR UPDATE',[body.lead_ids]);
+      if(locked.rowCount!==new Set(body.lead_ids).size)throw new BadRequestException('Some selected leads are unavailable');
+      for(const id of body.lead_ids)await this.leadsService.assertLeadAccess(connection as unknown as Pool,id,user);
+      if(body.action==='assign')await assertAssignment(connection as unknown as Pool,user,body.assigned_to);
+      const res=await this.leadsService.bulkUpdate(connection as unknown as Pool,body,user.id);
+      await connection.query('COMMIT');return {data:res,message:res.message || 'Bulk action completed'};
+    }catch(error){await connection.query('ROLLBACK');throw error;}finally{connection.release();}
   }
 
   // POST /api/leads/:id/remarks - Add new remark (Enter to save)
@@ -174,7 +183,9 @@ export class LeadsController {
     @Body() body: any,
   ) {
     await this.leadsService.assertLeadAccess(dbPool, id, user);
-    if (!isOwner(user)) { delete body.assigned_to; delete body.branch_id; }
+    if (!isOwner(user) && user.role!=='manager') delete body.assigned_to;
+    if (!isOwner(user)) delete body.branch_id;
+    if (body.assigned_to) await assertAssignment(dbPool,user,body.assigned_to);
     const lead = await this.leadsService.updateLead(dbPool, id, body, user);
     return {
       data: lead,

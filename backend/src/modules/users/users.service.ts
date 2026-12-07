@@ -7,6 +7,7 @@ import {
   NotFoundException,
   ConflictException,
   ForbiddenException,
+  BadRequestException,
 } from '@nestjs/common';
 import { MailService } from '../../common/services/mail.service';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -30,6 +31,12 @@ export class UsersService {
     });
   }
 
+  private async validateManager(pool:Pool,managerId:string|undefined,role:string,id?:string){
+    if(!managerId)return;
+    if(['manager','admin','extra_admin'].includes(role)||managerId===id)throw new ForbiddenException('Only sales users can report to a manager');
+    const manager=await pool.query("SELECT id FROM users WHERE id=$1 AND role='manager' AND is_active=true",[managerId]);
+    if(!manager.rowCount)throw new ForbiddenException('Select an active manager');
+  }
   // Saare users list karo -- pagination ke saath
   async getAllUsers(
     dbName: string,
@@ -78,7 +85,7 @@ export class UsersService {
       // Users list
       const usersResult = await pool.query(
         `SELECT id, name, email, phone, username, role, 
-                department_id, is_active, avatar_url,
+                department_id, branch_id, manager_id, is_active, avatar_url,
                 last_login_at, created_at
          FROM users 
          WHERE ${whereClause}
@@ -110,7 +117,7 @@ export class UsersService {
     try {
       const result = await pool.query(
         `SELECT id, name, email, phone, username, role,
-                department_id, is_active, avatar_url,
+                department_id, branch_id, manager_id, is_active, avatar_url,
                 must_change_password, last_login_at, created_at
          FROM users WHERE id = $1`,
         [userId],
@@ -150,15 +157,17 @@ export class UsersService {
       }
 
       // Temp password generate karo
-      const tempPassword = this.generateTempPassword();
+      if(dto.password && (dto.password.length<12 || dto.password.length>128))throw new BadRequestException('Use a password between 12 and 128 characters');
+      const tempPassword = dto.password || this.generateTempPassword();
       const passwordHash = await bcrypt.hash(tempPassword, 12);
 
+      await this.validateManager(pool,dto.managerId,dto.role || 'agent');
       // User insert karo
       const result = await pool.query(
         `INSERT INTO users 
          (name, email, phone, username, password_hash, role, department_id, 
-          must_change_password, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8)
+          must_change_password, created_by, manager_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $9)
          RETURNING id, name, email, phone, username, role, is_active, created_at`,
         [
           dto.name,
@@ -166,9 +175,10 @@ export class UsersService {
           dto.phone || null,
           dto.username || null,
           passwordHash,
-          dto.role,
+          dto.role || 'agent',
           dto.departmentId || null,
           createdBy,
+          dto.managerId || null,
         ],
       );
 
@@ -182,7 +192,7 @@ export class UsersService {
         loginUrl,
       );
 
-      return result.rows[0];
+      return {...result.rows[0],temporary_password: dto.password ? undefined : tempPassword};
     } finally {
       await pool.end();
     }
@@ -224,6 +234,8 @@ export class UsersService {
       if (!['admin', 'extra_admin'].includes(currentUserRole) && (dto.role || dto.password || dto.isActive !== undefined)) {
         throw new ForbiddenException('Only administrators can change account access');
       }
+      await this.validateManager(pool,dto.managerId === undefined ? targetUser.manager_id : dto.managerId,dto.role || targetUser.role,userId);
+      if(dto.role && dto.role!=='manager' && targetUser.role==='manager' && (await pool.query('SELECT id FROM users WHERE manager_id=$1 LIMIT 1',[userId])).rowCount)throw new ForbiddenException('Move the sales team to another manager before changing this manager role');
       // Dynamic update query banao
       const updates: string[] = [];
       const params: any[] = [];
@@ -259,6 +271,7 @@ export class UsersService {
         paramCount++;
       }
 
+      if (dto.managerId !== undefined) {updates.push(`manager_id = $${paramCount++}`);params.push(dto.managerId || null);}
       if (dto.branchId !== undefined) {
         updates.push(`branch_id = $${paramCount}`);
         params.push(dto.branchId || null);

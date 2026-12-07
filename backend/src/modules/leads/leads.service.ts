@@ -9,7 +9,7 @@ export class LeadsService {
   async assertLeadAccess(pool: Pool, id: string, user: TenantUser) {
     if (isOwner(user)) return;
     if (!this.isValidUuid(id)) throw new BadRequestException('Invalid lead ID');
-    const result = await pool.query('SELECT id FROM leads WHERE id = $1 AND assigned_to = $2 AND is_deleted = false', [id, user.id]);
+    const result = await pool.query('SELECT id FROM leads WHERE id = $1 AND crm_in_scope($2,assigned_to) AND is_deleted = false', [id, user.id]);
     if (!result.rowCount) throw new ForbiddenException('You can only access leads assigned to you');
   }
 
@@ -297,7 +297,7 @@ export class LeadsService {
 
     // Manager / Assigned to filter
     if (query.manager_id && query.manager_id !== 'all') {
-      conditions.push(`l.assigned_to = $${paramIndex}`);
+      conditions.push(`crm_in_scope($${paramIndex},l.assigned_to)`);
       values.push(query.manager_id);
       paramIndex++;
     }
@@ -976,7 +976,7 @@ export class LeadsService {
       const clauses: string[] = ['l.is_deleted = false'];
       const p: any[] = [];
       let idx = 1;
-      if (restrictedUserId) { clauses.push(`l.assigned_to = $${idx++}`); p.push(restrictedUserId); }
+      if (restrictedUserId) { clauses.push(`crm_in_scope($${idx++},l.assigned_to)`); p.push(restrictedUserId); }
 
       if (opts.startDate) {
         clauses.push(`l.created_at >= $${idx++}`);
@@ -987,7 +987,7 @@ export class LeadsService {
         p.push(`${opts.endDate} 23:59:59`);
       }
       if (opts.managerId) {
-        clauses.push(`l.assigned_to = $${idx++}`);
+        clauses.push(`crm_in_scope($${idx++},l.assigned_to)`);
         p.push(opts.managerId);
       }
       if (opts.statusId) {
@@ -1025,13 +1025,13 @@ export class LeadsService {
 
     // 2. Today Followups
     const todayFollowupsRes = await pool.query(
-      `SELECT count(*) FROM leads l WHERE DATE(l.next_followup_date) = CURRENT_DATE AND l.is_deleted = false AND ($1::uuid IS NULL OR l.assigned_to=$1)`, [restrictedUserId || null],
+      `SELECT count(*) FROM leads l WHERE DATE(l.next_followup_date) = CURRENT_DATE AND l.is_deleted = false AND ($1::uuid IS NULL OR crm_in_scope($1,l.assigned_to))`, [restrictedUserId || null],
     );
     const todayFollowup = parseInt(todayFollowupsRes.rows[0]?.count || '0', 10);
 
     // 3. All Followups (pending future or overdue)
     const allFollowupsRes = await pool.query(
-      `SELECT count(*) FROM leads l WHERE l.next_followup_date IS NOT NULL AND l.is_deleted = false AND ($1::uuid IS NULL OR l.assigned_to=$1)`, [restrictedUserId || null],
+      `SELECT count(*) FROM leads l WHERE l.next_followup_date IS NOT NULL AND l.is_deleted = false AND ($1::uuid IS NULL OR crm_in_scope($1,l.assigned_to))`, [restrictedUserId || null],
     );
     const allFollowup = parseInt(allFollowupsRes.rows[0]?.count || '0', 10);
 
@@ -1041,7 +1041,7 @@ export class LeadsService {
        WHERE l.date_of_birth IS NOT NULL 
          AND EXTRACT(MONTH FROM l.date_of_birth) = EXTRACT(MONTH FROM CURRENT_DATE) 
          AND EXTRACT(DAY FROM l.date_of_birth) = EXTRACT(DAY FROM CURRENT_DATE)
-         AND l.is_deleted = false AND ($1::uuid IS NULL OR l.assigned_to=$1)`, [restrictedUserId || null],
+         AND l.is_deleted = false AND ($1::uuid IS NULL OR crm_in_scope($1,l.assigned_to))`, [restrictedUserId || null],
     );
     const todayBirthday = parseInt(todayBirthdaysRes.rows[0]?.count || '0', 10);
 
@@ -1050,26 +1050,8 @@ export class LeadsService {
     const totalBranches = parseInt(branchesRes.rows[0]?.count || '0', 10);
 
     // 4c. Total Counselors / Agents
-    const counselorsRes = await pool.query(`SELECT count(*) FROM users WHERE is_active = true AND ($1::uuid IS NULL OR id=$1)`, [restrictedUserId || null]);
+    const counselorsRes = await pool.query(`SELECT count(*) FROM users WHERE is_active = true AND ($1::uuid IS NULL OR crm_in_scope($1,id))`, [restrictedUserId || null]);
     const totalCounselors = parseInt(counselorsRes.rows[0]?.count || '0', 10);
-
-    // 5. Total IVR Calls & durations (Safe fallback)
-    let callStats = { total_calls: 0, incoming_calls: 0, outgoing_calls: 0, total_duration_seconds: 0 };
-    try {
-      const callsRes = await pool.query(`
-        SELECT 
-          COUNT(*) AS total_calls,
-          COUNT(*) FILTER (WHERE call_type = 'incoming') AS incoming_calls,
-          COUNT(*) FILTER (WHERE call_type = 'outgoing') AS outgoing_calls,
-          COALESCE(SUM(NULLIF(regexp_replace(call_duration, '[^0-9]', '', 'g'), '')::int), 0) AS total_duration_seconds
-        FROM ivr_calls WHERE ($1::uuid IS NULL OR lead_id IN (SELECT id FROM leads WHERE assigned_to=$1))
-      `,[restrictedUserId || null]);
-      if (callsRes.rows[0]) {
-        callStats = callsRes.rows[0];
-      }
-    } catch {
-      // Graceful fallback if table is empty or uninitialized
-    }
 
     // =========================================================================
     // 6. Lead Flow Trend (Graph 1: Leads Inflow Velocity with dynamic filters)
@@ -1096,7 +1078,7 @@ export class LeadsService {
     let tIdx = 3;
 
     if (trendManager) {
-      trendLeadFilters.push(`AND l.assigned_to = $${tIdx++}`);
+      trendLeadFilters.push(`AND crm_in_scope($${tIdx++},l.assigned_to)`);
       trendParams.push(trendManager);
     }
     if (trendStatus) {
@@ -1255,7 +1237,7 @@ export class LeadsService {
       perfParams.push(filters.performersRole);
     }
 
-    if (restrictedUserId) { perfRoleClause += ` AND u.id=$${pfIdx++}`; perfParams.push(restrictedUserId); }
+    if (restrictedUserId) { perfRoleClause += ` AND crm_in_scope($${pfIdx++},u.id)`; perfParams.push(restrictedUserId); }
     const performersRes = await pool.query(`
       SELECT 
         u.id,
@@ -1278,10 +1260,6 @@ export class LeadsService {
         todayBirthday,
         totalBranches,
         totalCounselors,
-        totalCalls: Number(callStats?.total_calls || 0),
-        incomingCalls: Number(callStats?.incoming_calls || 0),
-        outgoingCalls: Number(callStats?.outgoing_calls || 0),
-        totalDurationSeconds: Number(callStats?.total_duration_seconds || 0),
       },
       chartData: trendRes.rows.map(r => ({ date: r.date, leads: parseInt(r.leads, 10) })),
       leadSourceData: leadSources.length > 0 ? leadSources : [{ name: 'Direct', value: 0, color: '#3b82f6' }],
@@ -1292,7 +1270,6 @@ export class LeadsService {
         name: p.name,
         role: p.role,
         leads: parseInt(p.leads_handled, 10),
-        calls: parseInt(p.calls_count, 10),
       })),
     };
   }

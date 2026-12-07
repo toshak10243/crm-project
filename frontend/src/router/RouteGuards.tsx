@@ -18,9 +18,9 @@ export const PrivateRoute = ({ children }: { children: ReactNode }) => {
   if (isSuperAdmin) return <Navigate to="/super-admin/dashboard" replace />;
   if (user?.mustChangePassword && !['/change-password','/master/changePassword'].includes(pathname)) return <Navigate to="/change-password" replace />;
   const owner = ['admin','extra_admin'].includes(user?.role || '');
-  const finance = owner || user?.role === 'accountant';
-  const ownerOnly = /^\/(settings|admin-users|digimail|wa-daddy|ivr)(\/|$)/.test(pathname) || ['/master/branch','/master/form-fields','/master/formFields','/master/adminUser','/master/masters'].includes(pathname) || pathname.startsWith('/master/ivr/');
-  if ((!owner && ownerOnly) || (!finance && /^\/(quotations|invoices)(\/|$)/.test(pathname))) return <Navigate to="/dashboard" replace />;
+  const report = owner || user?.role === 'manager';
+  const ownerOnly = /^\/(settings|integrations|admin-users|digimail)(\/|$)/.test(pathname) || ['/master/branch','/master/form-fields','/master/formFields','/master/adminUser','/master/masters'].includes(pathname);
+  if ((!owner && ownerOnly) || (!report && pathname.startsWith('/work-report'))) return <Navigate to="/dashboard" replace />;
   return <>{children}</>;
 };
 
@@ -34,4 +34,3 @@ export const PublicRoute = ({ children }: { children: ReactNode }) => {
   }
   return <>{children}</>;
 };
-

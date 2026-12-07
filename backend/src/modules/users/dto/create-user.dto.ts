@@ -1,5 +1,9 @@
 import {
   IsEmail,
+  IsUUID,
+  ValidateIf,
+  MinLength,
+  MaxLength,
   IsString,
   IsOptional,
   IsIn,
@@ -11,6 +15,11 @@ export class CreateUserDto {
 
   @IsEmail({}, { message: 'Valid email required' })
   email!: string;
+
+  @IsOptional()
+  @ValidateIf((_object,value)=>value!=='')
+  @IsUUID()
+  managerId?: string;
 
   @IsOptional()
   @IsString()
@@ -36,5 +45,7 @@ export class CreateUserDto {
 
   @IsOptional()
   @IsString()
+  @MinLength(12)
+  @MaxLength(128)
   password?: string;
 }

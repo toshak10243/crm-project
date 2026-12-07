@@ -74,7 +74,7 @@ const Login = () => {
             {[
               { label: 'Leads', value: 'Pipeline & Scoring' },
               { label: 'Follow-ups', value: 'Today & Automated' },
-              { label: 'Communications', value: 'IVR & WA Daddy' },
+              { label: 'Communications', value: 'Email & integrations' },
               { label: 'Platform', value: 'Enterprise Multi-Tenant' },
             ].map((item) => (
               <div key={item.label} className="bg-white/5 border border-white/10 rounded-xl p-4">

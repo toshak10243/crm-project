@@ -16,6 +16,9 @@ async function main(){
  const hash=await bcrypt.hash(testPassword,12);
  const owner=(await tenant.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Review Admin','owner@example.test',$1,'admin',false) RETURNING id",[hash])).rows[0].id;
  const agent=(await tenant.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Review Agent','agent@example.test',$1,'agent',false) RETURNING id",[hash])).rows[0].id;
+ const manager=(await tenant.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Team Manager','manager@example.test',$1,'manager',false) RETURNING id",[hash])).rows[0].id;
+ const outsider=(await tenant.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Other Manager','outsider@example.test',$1,'manager',false) RETURNING id",[hash])).rows[0].id;
+ await tenant.query('UPDATE users SET manager_id=$1 WHERE id=$2',[manager,agent]);
  const platform=(await master.query("INSERT INTO super_admins(name,email,password_hash) VALUES('Review Platform','platform@example.test',$1) RETURNING id",[hash])).rows[0].id;
  await master.query("INSERT INTO companies(name,slug,admin_name,admin_email,db_name,plan) VALUES('Northstar Workspace','review','Review Admin','owner@example.test',$1,'active'),('Other Workspace','other','Other Admin','other@example.test',$2,'active')",[names[1],names[2]]);
  const company={companyName:'Northstar Business Solutions',brandName:'Northstar CRM',email:'billing@example.test',phone:'+91 90000 00000',addressLine1:'42 Business Avenue',city:'Jaipur',state:'Rajasthan',pincode:'302001',country:'India',gstin:'08ABCDE1234F1Z5',bankName:'Example Bank',accountHolderName:'Northstar Business Solutions',accountNumber:'000000000000',ifscCode:'TEST0000000'};
@@ -31,7 +34,7 @@ async function main(){
  const base=`http://localhost:${port}/api`;let ready=false;
  for(let index=0;index<40;index++){try{if((await fetch(base+'/health/live')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,500));}
  if(!ready)throw Error('API failed to start: '+fs.readFileSync(path.join(folder,'api.log'),'utf8').slice(-3500));
- async function request(url,token,options={}){const response=await fetch(base+url,{...options,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})}});const data=await response.json();return {response,data};}
+ async function request(url,token,options={}){const response=await fetch(base+url,{...options,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})}});const raw=await response.text();let data;try{data=JSON.parse(raw);}catch{data={message:raw.slice(0,150)};}return {response,data};}
  const login=await request('/auth/unified-login',null,{method:'POST',body:JSON.stringify({identifier:'owner@example.test',password:testPassword,slug:'review'})});assert.equal(login.response.status,200,JSON.stringify(login.data));
  let ownerToken=login.data.data.accessToken;const ownerRefresh=login.data.data.refreshToken;
  const agentToken=jwt.sign({sub:agent,role:'admin',dbName:names[1],companySlug:'review',type:'access',version:0},accessSecret,{expiresIn:'15m'});
@@ -54,10 +57,53 @@ async function main(){
  assert.equal((await request('/leads/'+leads[1].id,agentToken)).response.status,200);
  assert.equal((await request('/leads/'+otherLead,ownerToken)).response.status,400);
  assert.equal((await request('/integrations',agentToken)).response.status,403);
- assert.equal((await request('/finance/invoices',agentToken)).response.status,403);
- const report=await request('/work-report/data?managerId='+owner,agentToken);assert.equal(report.response.status,200,JSON.stringify(report.data));
+ assert.equal((await request('/finance/invoices',agentToken)).response.status,200);
+ const report=await request('/work-report/data?managerId='+owner,agentToken);assert.equal(report.response.status,403,JSON.stringify(report.data));
  const update=await request('/leads/'+leads[1].id,agentToken,{method:'PATCH',body:JSON.stringify({remark:'Updated safely',assigned_to:owner})});assert.equal(update.response.status,200,JSON.stringify(update.data));
  assert.equal((await tenant.query('SELECT assigned_to FROM leads WHERE id=$1',[leads[1].id])).rows[0].assigned_to,agent);
+
+ const managerLogin=await request('/auth/unified-login',null,{method:'POST',body:JSON.stringify({identifier:'manager@example.test',password:testPassword,slug:'review'})});assert.equal(managerLogin.response.status,200);const managerToken=managerLogin.data.data.accessToken;
+ const outsiderLogin=await request('/auth/unified-login',null,{method:'POST',body:JSON.stringify({identifier:'outsider@example.test',password:testPassword,slug:'review'})});const outsiderToken=outsiderLogin.data.data.accessToken;
+ assert.equal((await request('/leads/'+leads[1].id,managerToken)).response.status,200);
+ assert.equal((await request('/leads/'+leads[1].id,outsiderToken)).response.status,403);
+ const teamList=await request('/leads',managerToken);assert.equal(teamList.response.status,200);assert(teamList.data.data.records.some(row=>row.id===leads[1].id));assert(!teamList.data.data.records.some(row=>row.id===leads[0].id));
+ assert.equal((await request('/leads/'+leads[1].id,managerToken,{method:'PATCH',body:JSON.stringify({assigned_to:outsider})})).response.status,403);
+ assert.equal((await request('/leads/'+leads[1].id,managerToken,{method:'PATCH',body:JSON.stringify({assigned_to:manager})})).response.status,200);
+ assert.equal((await request('/leads/'+leads[1].id,ownerToken,{method:'PATCH',body:JSON.stringify({assigned_to:agent})})).response.status,200);
+ assert.equal((await request('/leads/bulk',managerToken,{method:'POST',body:JSON.stringify({lead_ids:[leads[1].id],action:'assign',assigned_to:manager})})).response.status,200);
+ assert.equal((await request('/leads/bulk',managerToken,{method:'POST',body:JSON.stringify({lead_ids:[leads[0].id,leads[1].id],action:'assign',assigned_to:agent})})).response.status,403);
+ assert.equal((await tenant.query('SELECT assigned_to FROM leads WHERE id=$1',[leads[1].id])).rows[0].assigned_to,manager);
+ await request('/leads/'+leads[1].id,ownerToken,{method:'PATCH',body:JSON.stringify({assigned_to:agent})});
+ assert.equal((await request('/work-report/data',managerToken)).response.status,200);
+ assert.equal((await request('/settings',managerToken)).response.status,403);
+ assert.equal((await request('/integrations',managerToken)).response.status,403);
+ for(const oldPath of ['/ivr/calls','/wadaddy/contacts'])assert.equal((await request(oldPath,ownerToken)).response.status,404);
+ const salesQuote=await request('/finance/quotations',agentToken,{method:'POST',body:JSON.stringify({lead_id:leads[1].id,title:'Team proposal',client_name:'Team Buyer',items:[{name:'Service',qty:1,rate:100,tax_pct:0}]})});assert(salesQuote.response.ok,JSON.stringify(salesQuote.data));const salesQuoteId=salesQuote.data.data.id;
+ assert.equal((await request('/finance/quotations/'+salesQuoteId,managerToken)).response.status,200);
+ assert.equal((await request('/finance/quotations/'+salesQuoteId,outsiderToken)).response.status,403);
+ assert.equal((await request('/finance/quotations/'+quote.id,agentToken)).response.status,403);
+ const scopedQuotes=await request('/finance/quotations',agentToken);assert.equal(scopedQuotes.response.status,200,JSON.stringify(scopedQuotes.data));assert.equal(Number(scopedQuotes.data.data.metrics.total_quotes),1);
+ const scopedInvoices=await request('/finance/invoices',agentToken);assert.equal(scopedInvoices.response.status,200,JSON.stringify(scopedInvoices.data));assert.equal(Number(scopedInvoices.data.data.metrics.total_invoices),0);
+ assert.equal((await request('/finance/quotations/'+salesQuoteId+'/assign',managerToken,{method:'PATCH',body:JSON.stringify({assigned_to:outsider})})).response.status,403);
+ assert.equal((await request('/finance/quotations/'+salesQuoteId+'/assign',managerToken,{method:'PATCH',body:JSON.stringify({assigned_to:manager})})).response.status,200);
+ assert.equal((await request('/finance/quotations/'+salesQuoteId,agentToken)).response.status,403);
+ assert.equal((await request('/finance/quotations/'+salesQuoteId+'/assign',ownerToken,{method:'PATCH',body:JSON.stringify({assigned_to:agent})})).response.status,200);
+ const salesInvoice=await request('/finance/invoices',agentToken,{method:'POST',body:JSON.stringify({lead_id:leads[1].id,title:'Team invoice',client_name:'Invoice Buyer',items:[{name:'Service',qty:1,rate:50,tax_pct:0}]})});assert(salesInvoice.response.ok,JSON.stringify(salesInvoice.data));
+ assert.equal((await request('/finance/invoices/'+salesInvoice.data.data.id,managerToken)).response.status,200);
+ assert.equal((await request('/finance/invoices/'+salesInvoice.data.data.id,outsiderToken)).response.status,403);
+ assert.equal((await request('/users/'+agent,ownerToken,{method:'PATCH',body:JSON.stringify({managerId:outsider})})).response.status,200);
+ assert.equal((await request('/leads/'+leads[1].id,managerToken)).response.status,403);
+ assert.equal((await request('/leads/'+leads[1].id,outsiderToken)).response.status,200);
+ assert.equal((await request('/users/'+agent,ownerToken,{method:'PATCH',body:JSON.stringify({managerId:'bad-id'})})).response.status,400);
+ assert.equal((await request('/users/'+agent,ownerToken,{method:'PATCH',body:JSON.stringify({managerId:manager})})).response.status,200);
+ const profile=await request('/profile',agentToken);assert.equal(profile.response.status,200);assert.equal(profile.data.data.email,'agent@example.test');
+ assert.equal((await request('/profile',agentToken,{method:'PATCH',body:JSON.stringify({name:'Sales Profile',phone:'9000000002',avatar_url:'',role:'admin'})})).response.status,400);
+ assert.equal((await request('/profile',agentToken,{method:'PATCH',body:JSON.stringify({name:'Sales Profile',phone:'9000000002',avatar_url:''})})).response.status,200);
+ for(const token of [agentToken,managerToken])assert.equal((await request('/profile',token,{method:'PATCH',body:JSON.stringify({name:'Profile Owner',phone:'',avatar_url:''})})).response.status,200);
+ const inbox=await request('/notifications',agentToken);assert.equal(inbox.response.status,200);assert(inbox.data.data.unread>0);const notice=inbox.data.data.records[0];
+ await request('/notifications/'+notice.id+'/read',outsiderToken,{method:'PATCH'});assert.equal((await tenant.query('SELECT read_at FROM crm_notifications WHERE id=$1',[notice.id])).rows[0].read_at,null);
+ await request('/notifications/'+notice.id+'/read',agentToken,{method:'PATCH'});assert((await tenant.query('SELECT read_at FROM crm_notifications WHERE id=$1',[notice.id])).rows[0].read_at);
+ console.log('PASS: team hierarchy, cross-team denials, admin direct assignment, scoped documents/metrics, manager reassignment, profile and notification ownership; retired APIs return 404');
  const publicInvoice=await request('/finance/invoices/public/'+invoice.public_token);assert.equal(publicInvoice.response.status,200);assert.equal(publicInvoice.data.data.company.companyName,company.companyName);
  const publicQuote=await request('/finance/quotations/public/'+quote.public_token);assert.equal(publicQuote.response.status,200);
  await master.query("UPDATE companies SET is_active=false WHERE slug='review'");assert.equal((await request('/leads',ownerToken)).response.status,401);assert.equal((await request('/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:ownerRefresh})})).response.status,401);

@@ -1,3 +1,5 @@
+import DocumentAssignment from '../../components/finance/DocumentAssignment';
+import {useAuthStore} from '../../store/auth.store';
 import BusinessDocument from '../../components/finance/BusinessDocument';
 import React, { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -52,6 +54,7 @@ interface Invoice {
 }
 
 const InvoicesPage: React.FC = () => {
+  const owner=useAuthStore(state=>['admin','extra_admin'].includes(state.user?.role || ''));
   const queryClient = useQueryClient();
   const paymentKey = useRef(crypto.randomUUID());
   const { data: documentCompany } = useQuery({queryKey:['settings-about-company'],queryFn:async()=>(await api.get('/settings/about-company')).data.data});
@@ -562,7 +565,7 @@ const InvoicesPage: React.FC = () => {
                             </svg>
                           </button>
 
-                          {/* View HTML Invoice */}
+                          <DocumentAssignment kind="invoices" id={inv.id}/>{/* View HTML Invoice */}
                           <button
                             type="button"
                             onClick={() => setViewingInvoice(inv)}
@@ -594,7 +597,7 @@ const InvoicesPage: React.FC = () => {
                           )}
 
                           {/* Delete */}
-                          <button
+                          {owner && <button
                             type="button"
                             onClick={() => {
                               if (confirm(`Are you sure you want to delete invoice ${inv.invoice_number}?`)) {
@@ -607,7 +610,7 @@ const InvoicesPage: React.FC = () => {
                             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                             </svg>
-                          </button>
+                          </button>}
                         </div>
                       </td>
                     </tr>

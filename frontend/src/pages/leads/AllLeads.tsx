@@ -1,3 +1,4 @@
+import {useAuthStore} from '../../store/auth.store';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
@@ -98,6 +99,7 @@ const DEFAULT_WA_TEMPLATES = [
 ];
 
 const AllLeadsPage: React.FC = () => {
+  const role=useAuthStore(state=>state.user?.role);const owner=['admin','extra_admin'].includes(role || '');const teamAccess=owner || role==='manager';
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -128,7 +130,6 @@ const AllLeadsPage: React.FC = () => {
 
   // View / Edit / Call simulation Modal states
   const [viewLead, setViewLead] = useState<LeadRecord | null>(null);
-  const [callModalLead, setCallModalLead] = useState<LeadRecord | null>(null);
   const [alertMessage, setAlertMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   // Edit / Update Lead Modal states
@@ -819,7 +820,7 @@ const AllLeadsPage: React.FC = () => {
               </button>
 
               {/* Upload Button */}
-              <button
+              {owner && <button
                 type="button"
                 onClick={() => {
                   setUploadFileError('');
@@ -831,7 +832,7 @@ const AllLeadsPage: React.FC = () => {
               >
                 <span className="text-sm leading-none font-bold">+</span>
                 <span>Upload</span>
-              </button>
+              </button>}
             </div>
           </div>
         </div>
@@ -887,7 +888,7 @@ const AllLeadsPage: React.FC = () => {
             {/* Action Buttons matching screenshot 5 */}
             <div className="flex items-center gap-2 flex-wrap">
               {/* Set Follow-Up */}
-              <button
+              {teamAccess && <button
                 type="button"
                 onClick={() => setBulkModalType('followup')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#0b3b75] hover:bg-[#082b57] text-white text-xs font-semibold rounded-md shadow-xs transition-colors"
@@ -896,10 +897,10 @@ const AllLeadsPage: React.FC = () => {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
                 <span>Set Follow-Up ({selectedLeadIds.length})</span>
-              </button>
+              </button>}
 
-              {/* Assign Manager */}
-              <button
+              {/* Assign team member */}
+              {teamAccess && <button
                 type="button"
                 onClick={() => setBulkModalType('assign')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#0b3b75] hover:bg-[#082b57] text-white text-xs font-semibold rounded-md shadow-xs transition-colors"
@@ -907,11 +908,11 @@ const AllLeadsPage: React.FC = () => {
                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                 </svg>
-                <span>Assign Manager ({selectedLeadIds.length})</span>
-              </button>
+                <span>Assign team member ({selectedLeadIds.length})</span>
+              </button>}
 
               {/* Delete All */}
-              <button
+              {owner && <button
                 type="button"
                 onClick={() => setBulkModalType('delete')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-md shadow-xs transition-colors"
@@ -920,7 +921,7 @@ const AllLeadsPage: React.FC = () => {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                 </svg>
                 <span>Delete All ({selectedLeadIds.length})</span>
-              </button>
+              </button>}
             </div>
           </div>
         ) : (
@@ -1023,7 +1024,7 @@ const AllLeadsPage: React.FC = () => {
                           </button>
 
                           {/* Delete */}
-                          <button
+                          {owner && <button
                             type="button"
                             onClick={() => {
                               if (window.confirm(`Are you sure you want to delete lead "${lead.name}"?`)) {
@@ -1036,7 +1037,7 @@ const AllLeadsPage: React.FC = () => {
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                             </svg>
                             <span>Delete</span>
-                          </button>
+                          </button>}
 
                           {/* View - opens new page /master/viewLead/:id */}
                           <button
@@ -1057,19 +1058,7 @@ const AllLeadsPage: React.FC = () => {
                           {/* Call */}
                           <button
                             type="button"
-                            onClick={async () => {
-                              setCallModalLead(lead);
-                              setActiveMenuId(null);
-                              try {
-                                await api.post('/ivr/click-to-call', {
-                                  customerPhone: lead.phone,
-                                  leadId: lead.id,
-                                  leadName: lead.name,
-                                });
-                              } catch (err) {
-                                console.error('Click to call initiation failed', err);
-                              }
-                            }}
+                            onClick={() => {setActiveMenuId(null);if(lead.phone)window.location.href=`tel:${lead.phone.replace(/[^+0-9]/g,'')}`;}}
                             className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 text-blue-600 text-left"
                           >
                             <svg className="w-4 h-4 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1530,7 +1519,7 @@ const AllLeadsPage: React.FC = () => {
                 <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                 </svg>
-                <h3 className="text-base font-bold tracking-tight">Assign Manager</h3>
+                <h3 className="text-base font-bold tracking-tight">Assign team member</h3>
               </div>
               <button
                 type="button"
@@ -1710,38 +1699,9 @@ const AllLeadsPage: React.FC = () => {
         , document.body)}
 
       {/* ======================================================== */}
-      {/* CALL MODAL WITH CLOUD IVR INTEGRATION */}
+      {/* Phone dialer */}
       {/* ======================================================== */}
-      {callModalLead && createPortal(
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-2xs flex items-center justify-center z-[9999] p-4">
-          <div className="bg-white rounded-xl max-w-sm w-full p-6 text-center shadow-2xl border border-slate-200 animate-in fade-in">
-            <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-3 shadow-inner">
-              <svg className="w-8 h-8 animate-pulse text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-              </svg>
-            </div>
-            <h3 className="text-base font-bold text-slate-900">{callModalLead.name}</h3>
-            <p className="text-sm font-mono text-slate-600 my-1">{callModalLead.phone}</p>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold my-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-              <span>Connected via Cloud IVR Gateway</span>
-            </div>
-            <p className="text-[11px] text-slate-500 mb-5">
-              Live line channel active. Call recording and logs synchronized.
-            </p>
 
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setCallModalLead(null)}
-                className="w-full py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs"
-              >
-                Disconnect Call
-              </button>
-            </div>
-          </div>
-        </div>
-        , document.body)}
 
       {/* ======================================================== */}
       {/* SEND WHATSAPP MESSAGE MODAL (Matching Reference SS 1) */}

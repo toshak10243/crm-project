@@ -6,7 +6,7 @@ export class WorkReportService {
   // 1. Get Managers & Sales Reps
   async getManagers(pool: Pool, userId?: string) {
     const res = await pool.query(
-      `SELECT id, name, email, role FROM users WHERE is_active = true AND ($1::uuid IS NULL OR id=$1) ORDER BY name ASC`, [userId || null],
+      `SELECT id, name, email, role FROM users WHERE is_active = true AND ($1::uuid IS NULL OR crm_in_scope($1,id)) ORDER BY name ASC`, [userId || null],
     );
     return res.rows;
   }
@@ -27,7 +27,7 @@ export class WorkReportService {
     const whereClauses: string[] = ['l.is_deleted = false'];
 
     if (managerId && managerId.trim()) {
-      whereClauses.push(`l.assigned_to = $${idx++}`);
+      whereClauses.push(`crm_in_scope($${idx++},l.assigned_to)`);
       params.push(managerId.trim());
     }
 
@@ -53,7 +53,7 @@ export class WorkReportService {
         COUNT(l.id)::int AS count
       FROM lead_statuses s
       LEFT JOIN leads l ON l.status_id = s.id
-        AND ($1::uuid IS NULL OR l.assigned_to=$1)
+        AND ($1::uuid IS NULL OR crm_in_scope($1,l.assigned_to))
         AND ($2::date IS NULL OR DATE(l.created_at)=$2)
         AND l.is_deleted = false
       GROUP BY s.id, s.name, s.color, s.sort_order
@@ -98,30 +98,6 @@ export class WorkReportService {
       ? Math.round((kpis.converted_leads / totalLeads) * 100)
       : 0;
 
-    // 3. Telephony / IVR Calling Metrics
-    const callStatsRes = await pool.query(`
-      SELECT
-        COUNT(id)::int AS total_calls,
-        COALESCE(SUM(NULLIF(regexp_replace(call_duration, '[^0-9]', '', 'g'), '')::int), 0)::int AS total_duration_seconds,
-        COUNT(id) FILTER (WHERE call_type = 'outgoing')::int AS outgoing_calls,
-        COUNT(id) FILTER (WHERE call_type = 'incoming')::int AS incoming_calls,
-        COUNT(id) FILTER (WHERE NULLIF(regexp_replace(call_duration, '[^0-9]', '', 'g'), '')::int > 0)::int AS connected_calls
-      FROM ivr_calls WHERE ($1::uuid IS NULL OR lead_id IN (SELECT id FROM leads WHERE assigned_to=$1))
-    `,[managerId || null]);
-    const callStats = callStatsRes.rows[0] || {
-      total_calls: 0,
-      total_duration_seconds: 0,
-      outgoing_calls: 0,
-      incoming_calls: 0,
-      connected_calls: 0,
-    };
-
-    // Format Talk Time into Hours and Mins
-    const totalSecs = callStats.total_duration_seconds;
-    const hours = Math.floor(totalSecs / 3600);
-    const mins = Math.floor((totalSecs % 3600) / 60);
-    const formattedTalkTime = hours > 0 ? `${hours}h ${mins}m` : `${mins}m ${totalSecs % 60}s`;
-
     // 4. Source / Lead From Distribution (Where leads are coming from)
     const sourceBreakdownRes = await pool.query(`
       SELECT
@@ -140,7 +116,7 @@ export class WorkReportService {
         TO_CHAR(d.day, 'DD Mon') AS day_label,
         COUNT(l.id)::int AS count
       FROM generate_series(CURRENT_DATE - INTERVAL '6 days', CURRENT_DATE, '1 day'::interval) d(day)
-      LEFT JOIN leads l ON DATE(l.created_at) = DATE(d.day) AND l.is_deleted = false AND ($1::uuid IS NULL OR l.assigned_to=$1)
+      LEFT JOIN leads l ON DATE(l.created_at) = DATE(d.day) AND l.is_deleted = false AND ($1::uuid IS NULL OR crm_in_scope($1,l.assigned_to))
       GROUP BY d.day
       ORDER BY d.day ASC
     `,[managerId || null]);
@@ -185,10 +161,6 @@ export class WorkReportService {
       kpis: {
         ...kpis,
         conversionRate,
-        callStats: {
-          ...callStats,
-          formattedTalkTime,
-        },
       },
       sourceBreakdown: sourceBreakdownRes.rows,
       weeklyTrend: trendRes.rows,

@@ -1,5 +1,5 @@
 import {SuperAdminRoute,PrivateRoute,PublicRoute} from './RouteGuards';
-import {SuperAdminForgotPassword,SuperAdminChangePassword,SuperAdminDashboard,SuperAdminCompanies,SuperAdminCompanyDetail,SuperAdminPayments,SuperAdminSettings,SuperAdminInvoices,SuperAdminAuditLogs,SuperAdminBackgroundJobs,SuperAdminSystemHealth,SuperAdminSecurityCenter,Login,ForgotPassword,ResetPassword,ChangePassword,MasterDashboard,AddLeadPage,AllLeadsPage,ViewLeadPage,FollowupsPage,TodayBirthdayPage,BranchPage,FormFieldsPage,AdminUsersPage,MasterAdminsPage,SettingsPage,WorkReportPage,IvrPage,WaDaddyPage,DigiMailPage,QuotationsPage,ViewQuotationPage,InvoicesPage,PublicQuotationView,PublicInvoiceView} from './lazy-pages';
+import {SuperAdminForgotPassword,SuperAdminChangePassword,SuperAdminDashboard,SuperAdminCompanies,SuperAdminCompanyDetail,SuperAdminPayments,SuperAdminSettings,SuperAdminInvoices,SuperAdminAuditLogs,SuperAdminBackgroundJobs,SuperAdminSystemHealth,SuperAdminSecurityCenter,Login,ForgotPassword,ResetPassword,ChangePassword,MasterDashboard,AddLeadPage,AllLeadsPage,ViewLeadPage,FollowupsPage,TodayBirthdayPage,BranchPage,FormFieldsPage,AdminUsersPage,MasterAdminsPage,SettingsPage,WorkReportPage,ProfilePage,IntegrationsPage,DigiMailPage,QuotationsPage,ViewQuotationPage,InvoicesPage,PublicQuotationView,PublicInvoiceView} from './lazy-pages';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 
 // Super Admin pages
@@ -143,23 +143,6 @@ export const router = createBrowserRouter([
     path: '/master/today-birthday',
     element: <PrivateRoute><TodayBirthdayPage /></PrivateRoute>,
   },
-  // IVR dropdown (both /ivr/... and /master/ivr/... supported)
-  {
-    path: '/ivr/incoming',
-    element: <PrivateRoute><IvrPage type="incoming" /></PrivateRoute>,
-  },
-  {
-    path: '/master/ivr/incoming',
-    element: <PrivateRoute><IvrPage type="incoming" /></PrivateRoute>,
-  },
-  {
-    path: '/ivr/outgoing',
-    element: <PrivateRoute><IvrPage type="outgoing" /></PrivateRoute>,
-  },
-  {
-    path: '/master/ivr/outgoing',
-    element: <PrivateRoute><IvrPage type="outgoing" /></PrivateRoute>,
-  },
   // Master dropdown (Admin only)
   {
     path: '/master/branch',
@@ -190,27 +173,12 @@ export const router = createBrowserRouter([
     path: '/master/masters',
     element: <PrivateRoute><MasterAdminsPage /></PrivateRoute>,
   },
+  {path:'/profile',element:<PrivateRoute><ProfilePage/></PrivateRoute>},
+  {path:'/integrations',element:<PrivateRoute><IntegrationsPage/></PrivateRoute>},
   // Settings
   {
     path: '/settings',
     element: <PrivateRoute><SettingsPage /></PrivateRoute>,
-  },
-  // WA Daddy dropdown
-  {
-    path: '/wa-daddy/contacts',
-    element: <PrivateRoute><WaDaddyPage view="contacts" /></PrivateRoute>,
-  },
-  {
-    path: '/wa-daddy/campaigns',
-    element: <PrivateRoute><WaDaddyPage view="campaigns" /></PrivateRoute>,
-  },
-  {
-    path: '/wa-daddy/templates',
-    element: <PrivateRoute><WaDaddyPage view="templates" /></PrivateRoute>,
-  },
-  {
-    path: '/wa-daddy/chat',
-    element: <PrivateRoute><WaDaddyPage view="chat" /></PrivateRoute>,
   },
   // DigiMail (Bulk Email & Campaign Hub)
   {

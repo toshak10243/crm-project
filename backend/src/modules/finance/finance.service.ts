@@ -81,6 +81,7 @@ export class FinanceService {
   async getQuotations(
     pool: Pool,
     query: {
+      actorId?: string;
       search?: string;
       status?: string;
       leadId?: string;
@@ -92,6 +93,7 @@ export class FinanceService {
     const params: any[] = [];
     let idx = 1;
     const where: string[] = ['q.is_deleted = false'];
+    if(query.actorId){where.push(`crm_in_scope($${idx++},COALESCE(q.assigned_to,l.assigned_to,q.created_by))`);params.push(query.actorId);}
 
     if (status && status !== 'all') {
       where.push(`q.status = $${idx++}`);
@@ -143,12 +145,12 @@ export class FinanceService {
       SELECT
         COUNT(*)::int AS total_quotes,
         COALESCE(SUM(total_amount), 0)::numeric AS total_value,
-        COUNT(*) FILTER (WHERE status = 'accepted')::int AS accepted_count,
-        COUNT(*) FILTER (WHERE status = 'sent' OR status = 'draft')::int AS pending_count,
-        COUNT(*) FILTER (WHERE status = 'converted')::int AS converted_count
-      FROM quotations
-      WHERE is_deleted = false
-    `);
+        COUNT(*) FILTER (WHERE q.status = 'accepted')::int AS accepted_count,
+        COUNT(*) FILTER (WHERE q.status = 'sent' OR status = 'draft')::int AS pending_count,
+        COUNT(*) FILTER (WHERE q.status = 'converted')::int AS converted_count
+      FROM quotations q LEFT JOIN leads l ON l.id=q.lead_id
+      ${whereClause}
+    `, params);
 
     return {
       quotations: dataRes.rows,
@@ -183,7 +185,7 @@ export class FinanceService {
   }
 
   // 3. Create Quotation
-  async createQuotation(pool: Pool, userId: string, data: any) { return this.transaction(pool, connection => this.createQuotationInTransaction(connection, userId, data)); }
+  async createQuotation(pool: Pool, userId: string, data: any) { return this.transaction(pool, async connection => { const result=await this.createQuotationInTransaction(connection,userId,data); await connection.query('UPDATE quotations SET assigned_to=$1 WHERE id=$2',[data.assigned_to || null,result.id]); return {...result,assigned_to:data.assigned_to || null}; }); }
 
   private async createQuotationInTransaction(
     pool: Pool,
@@ -540,6 +542,7 @@ export class FinanceService {
       ]
     );
 
+    await pool.query('UPDATE invoices SET assigned_to=$1 WHERE id=$2',[quote.assigned_to || null,invRes.rows[0].id]);
     await pool.query('UPDATE invoices SET seller_snapshot=$1,client_gstin=$2,place_of_supply=$3,gst_type=$4,gst_rate=$5,terms=$6 WHERE id=$7', [JSON.stringify(quote.seller_snapshot || await this.seller(pool)),quote.client_gstin,quote.place_of_supply,quote.gst_type,quote.gst_rate,quote.terms,invRes.rows[0].id]);
     // Mark quotation status as converted
     await pool.query(
@@ -561,6 +564,7 @@ export class FinanceService {
   async getInvoices(
     pool: Pool,
     query: {
+      actorId?: string;
       search?: string;
       status?: string;
       leadId?: string;
@@ -572,6 +576,7 @@ export class FinanceService {
     const params: any[] = [];
     let idx = 1;
     const where: string[] = ['i.is_deleted = false'];
+    if(query.actorId){where.push(`crm_in_scope($${idx++},COALESCE(i.assigned_to,l.assigned_to,i.created_by))`);params.push(query.actorId);}
 
     if (status && status !== 'all') {
       where.push(`i.status = $${idx++}`);
@@ -594,7 +599,7 @@ export class FinanceService {
     const whereClause = `WHERE ${where.join(' AND ')}`;
 
     const countRes = await pool.query(
-      `SELECT COUNT(*)::int AS total FROM invoices i ${whereClause}`,
+      `SELECT COUNT(*)::int AS total FROM invoices i LEFT JOIN leads l ON l.id=i.lead_id ${whereClause}`,
       params
     );
     const total = countRes.rows[0]?.total || 0;
@@ -624,13 +629,13 @@ export class FinanceService {
         COALESCE(SUM(total_amount), 0)::numeric AS total_billed,
         COALESCE(SUM(paid_amount), 0)::numeric AS total_paid,
         COALESCE(SUM(due_amount), 0)::numeric AS total_due,
-        COUNT(*) FILTER (WHERE status = 'paid')::int AS paid_count,
-        COUNT(*) FILTER (WHERE status = 'unpaid')::int AS unpaid_count,
-        COUNT(*) FILTER (WHERE status = 'partial')::int AS partial_count,
-        COUNT(*) FILTER (WHERE status = 'overdue')::int AS overdue_count
-      FROM invoices
-      WHERE is_deleted = false
-    `);
+        COUNT(*) FILTER (WHERE i.status = 'paid')::int AS paid_count,
+        COUNT(*) FILTER (WHERE i.status = 'unpaid')::int AS unpaid_count,
+        COUNT(*) FILTER (WHERE i.status = 'partial')::int AS partial_count,
+        COUNT(*) FILTER (WHERE i.status = 'overdue')::int AS overdue_count
+      FROM invoices i LEFT JOIN leads l ON l.id=i.lead_id
+      ${whereClause}
+    `, params);
 
     return {
       invoices: dataRes.rows,
@@ -667,7 +672,7 @@ export class FinanceService {
   }
 
   // 12. Create Direct Invoice
-  async createInvoice(pool: Pool, userId: string, data: any) { return this.transaction(pool, connection => this.createInvoiceInTransaction(connection, userId, data)); }
+  async createInvoice(pool: Pool, userId: string, data: any) { return this.transaction(pool, async connection => { const result=await this.createInvoiceInTransaction(connection,userId,data); await connection.query('UPDATE invoices SET assigned_to=$1 WHERE id=$2',[data.assigned_to || null,result.id]); return {...result,assigned_to:data.assigned_to || null}; }); }
 
   private async createInvoiceInTransaction(
     pool: Pool,

@@ -4,9 +4,18 @@ import {
   IsIn,
   IsBoolean,
   IsEmail,
+  IsUUID,
+  ValidateIf,
+  MinLength,
+  MaxLength,
 } from 'class-validator';
 
 export class UpdateUserDto {
+  @IsOptional()
+  @ValidateIf((_object,value)=>value!=='')
+  @IsUUID()
+  managerId?: string;
+
   @IsOptional()
   @IsString()
   name?: string;
@@ -37,6 +46,8 @@ export class UpdateUserDto {
 
   @IsOptional()
   @IsString()
+  @MinLength(12)
+  @MaxLength(128)
   password?: string;
 
   @IsOptional()

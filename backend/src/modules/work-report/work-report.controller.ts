@@ -16,6 +16,13 @@ import { Pool } from 'pg';
 export class WorkReportController {
   constructor(private readonly workReportService: WorkReportService) {}
 
+  private async scope(pool:Pool,user:any,requested?:string){
+    if(isOwner(user))return requested;
+    if(!requested || requested==='all')return user.id;
+    const match=await pool.query('SELECT id FROM users WHERE id=$1 AND crm_in_scope($2,id)',[requested,user.id]);
+    if(!match.rowCount)throw new (await import('@nestjs/common')).ForbiddenException('Report user is outside your team');
+    return requested;
+  }
   // 0. GET /api/work-report - Default report alias
   @Get()
   async getIndexReport(
@@ -29,7 +36,7 @@ export class WorkReportController {
     const data = await this.workReportService.getReportData(
       dbPool,
       date,
-      isOwner(user) ? managerId : user.id,
+      await this.scope(dbPool,user,managerId),
       parseInt(page, 10),
       parseInt(limit, 10),
     );
@@ -56,7 +63,7 @@ export class WorkReportController {
     const data = await this.workReportService.getReportData(
       dbPool,
       date,
-      isOwner(user) ? managerId : user.id,
+      await this.scope(dbPool,user,managerId),
       parseInt(page, 10),
       parseInt(limit, 10),
     );

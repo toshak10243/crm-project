@@ -1,3 +1,5 @@
+import DocumentAssignment from '../../components/finance/DocumentAssignment';
+import {useAuthStore} from '../../store/auth.store';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -83,6 +85,7 @@ const getDefaultDueDateFormatted = () => {
 };
 
 const QuotationsPage: React.FC = () => {
+  const owner=useAuthStore(state=>['admin','extra_admin'].includes(state.user?.role || ''));
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -1297,7 +1300,7 @@ const QuotationsPage: React.FC = () => {
                           </td>
                           <td className="py-3 px-4 text-center">
                             <div className="flex items-center justify-center gap-1.5">
-                              {/* View Quotation Page */}
+                              <DocumentAssignment kind="quotations" id={q.id}/>{/* View Quotation Page */}
                               <button
                                 type="button"
                                 onClick={() => navigate(`/quotations/view/${q.id}`)}
@@ -1363,7 +1366,7 @@ const QuotationsPage: React.FC = () => {
                               </button>
 
                               {/* Delete */}
-                              <button
+                              {owner && <button
                                 type="button"
                                 onClick={() => {
                                   if (confirm(`Delete quotation ${q.quote_number}?`)) {
@@ -1376,7 +1379,7 @@ const QuotationsPage: React.FC = () => {
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                                 </svg>
-                              </button>
+                              </button>}
                             </div>
                           </td>
                         </tr>

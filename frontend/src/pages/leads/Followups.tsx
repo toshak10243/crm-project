@@ -144,7 +144,6 @@ export const FollowupsPage: React.FC<FollowupPageProps> = ({ todayOnly = false }
   const [customEmailBody, setCustomEmailBody] = useState<string>('');
   const [selectedWaTemplateId, setSelectedWaTemplateId] = useState<string>('');
   const [selectedEmailTemplateId, setSelectedEmailTemplateId] = useState<string>('');
-  const [callModalLead, setCallModalLead] = useState<LeadRecord | null>(null);
   const [alertMessage, setAlertMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   // Inline remarks inputs
@@ -1329,35 +1328,8 @@ export const FollowupsPage: React.FC<FollowupPageProps> = ({ todayOnly = false }
           document.body
         )}
 
-        {/* Cloud IVR Call Modal */}
-        {callModalLead && createPortal(
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-2xs flex items-center justify-center z-[9999] p-4 animate-in fade-in">
-            <div className="bg-white rounded-2xl max-w-sm w-full p-6 text-center shadow-2xl border border-slate-200">
-              <div className="w-14 h-14 mx-auto mb-3 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
-                <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-                </svg>
-              </div>
-              <h3 className="text-base font-bold text-slate-900">{callModalLead.name}</h3>
-              <p className="text-sm font-mono text-slate-600 my-1">{callModalLead.phone}</p>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold my-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-                <span>Connected via Cloud IVR Gateway</span>
-              </div>
-              <p className="text-[11px] text-slate-500 mb-5">
-                Live line channel active. Call recording and logs synchronized.
-              </p>
-              <button
-                type="button"
-                onClick={() => setCallModalLead(null)}
-                className="w-full py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs"
-              >
-                Disconnect Call
-              </button>
-            </div>
-          </div>,
-          document.body
-        )}
+        {/* Phone dialer */}
+
       </div>
     </CrmLayout>
   );

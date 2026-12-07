@@ -80,7 +80,7 @@ export class UsersController {
     return {
       data: [
         { id: 'admin', name: 'Admin', label: 'Administrator' },
-        { id: 'manager', name: 'Manager', label: 'Branch Manager' },
+        { id: 'manager', name: 'Manager', label: 'Team Manager' },
         { id: 'counselor', name: 'Counselor', label: 'Sales Counselor / Rep' },
         { id: 'telecaller', name: 'Telecaller', label: 'Telecaller' },
         { id: 'accountant', name: 'Accountant', label: 'Finance Accountant' },
@@ -147,7 +147,7 @@ export class UsersController {
     );
     return {
       data: result,
-      message: 'User created successfully. Credentials sent via email.',
+      message: 'User created. Share the temporary credentials securely.',
     };
   }
 

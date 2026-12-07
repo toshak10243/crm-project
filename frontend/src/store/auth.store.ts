@@ -7,6 +7,7 @@ interface User {
   name: string;
   email: string;
   phone?: string;
+  avatarUrl?: string;
   username?: string;
   role?: string;
   mustChangePassword?: boolean;
