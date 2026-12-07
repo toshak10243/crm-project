@@ -35,3 +35,5 @@ export const PublicQuotationView = lazy(() => import('../pages/finance/PublicQuo
 export const PublicInvoiceView = lazy(() => import('../pages/finance/PublicInvoiceView'));
 export const ProfilePage = lazy(() => import('../pages/settings/Profile'));
 export const IntegrationsPage = lazy(() => import('../pages/settings/Integrations'));
+
+export const RolesPage = lazy(() => import('../pages/masters/Roles'));

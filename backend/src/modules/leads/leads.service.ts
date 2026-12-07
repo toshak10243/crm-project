@@ -203,7 +203,7 @@ export class LeadsService {
           await client.query("SELECT pg_advisory_xact_lock(hashtext('crm_auto_assign'))");
           const source = await client.query(`SELECT u.id FROM lead_sources s JOIN users u ON u.id=s.assigned_manager_id AND u.is_active=true WHERE s.name=$1 LIMIT 1`,[dto.lead_from || '']);
           const candidate = source.rowCount ? source : await client.query(`SELECT u.id FROM users u LEFT JOIN leads l ON l.assigned_to=u.id AND l.is_deleted=false
-            WHERE u.is_active=true AND u.role IN ('agent','sales_executive','counselor','telecaller','manager') AND ($1::uuid IS NULL OR u.branch_id=$1)
+            WHERE u.is_active=true AND u.role IN ('sales_executive','manager') AND ($1::uuid IS NULL OR u.branch_id=$1)
             GROUP BY u.id ORDER BY COUNT(l.id),u.created_at,u.id LIMIT 1`,[this.toUuidOrNull(dto.branch_id)]);
           safeAssignedTo=candidate.rows[0]?.id || null;
         }
@@ -642,11 +642,11 @@ export class LeadsService {
           INSERT INTO leads (
             name, first_name, middle_name, last_name, phone, email,
             city, address, lead_from, remark, refer_by, status_id,
-            custom_data, created_by, lead_received_on, created_at, updated_at
+            custom_data, created_by, assigned_to, lead_received_on, created_at, updated_at
           ) VALUES (
             $1, $2, $3, $4, $5, $6,
             $7, $8, $9, $10, $11, $12,
-            $13, $14, NOW(), NOW(), NOW()
+            $13, $14, $14, NOW(), NOW(), NOW()
           ) RETURNING id
         `;
 

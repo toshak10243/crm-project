@@ -1,3 +1,4 @@
+import { resolveRole } from '../security/role-permissions';
 import { IpGuard } from './ip.guard';
 import {
   Injectable,
@@ -59,10 +60,13 @@ export class JwtGuard implements CanActivate {
       if (activeUser.must_change_password && !allowedDuringReset) {
         throw new ForbiddenException('Change your temporary password before continuing');
       }
+      const roleDefinition=await resolveRole(pool,activeUser.role);
       // User info request mein attach karo
       request.user = {
         id: payload.sub,
         role: activeUser.role,
+        permissions:roleDefinition.permissions,
+        scope:roleDefinition.scope,
         name: activeUser.name,
         email: activeUser.email,
         phone: activeUser.phone,

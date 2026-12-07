@@ -1,4 +1,9 @@
-import { Module,Controller,Get,Patch,Body,Param,UseGuards,Injectable,Logger,BadRequestException } from '@nestjs/common';
+import {permitted} from '../../common/security/role-permissions';
+import {isOwner} from '../../common/security/access-policy';
+import {ForbiddenException} from '@nestjs/common';
+import {createHash} from 'crypto';
+import {RolesController} from './roles.controller';
+import { Module,Controller,Get,Patch,Body,Param,Query,UseGuards,Injectable,Logger,BadRequestException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Pool } from 'pg';
 import { JwtGuard } from '../../common/guards/jwt.guard';
@@ -10,6 +15,8 @@ import { IntegrationsService } from '../integrations/integrations.service';
 
 @Controller('profile') @UseGuards(JwtGuard)
 export class ProfileController {
+ @Get('assignees') async assignees(@CurrentDb()pool:Pool,@CurrentUser()user:any,@Query('kind')kind:string){if(!['quotations','invoices'].includes(kind)||!permitted(user,kind+'.assign'))throw new ForbiddenException();return {data:(await pool.query('SELECT id,name,role FROM users WHERE is_active=true AND ($1::boolean OR crm_in_scope($2,id)) ORDER BY name',[isOwner(user),user.id])).rows};}
+
  @Get() async get(@CurrentDb()pool:Pool,@CurrentUser()user:any){return {data:(await pool.query('SELECT id,name,email,phone,role,avatar_url,manager_id FROM users WHERE id=$1',[user.id])).rows[0]};}
  @Patch() async update(@CurrentDb()pool:Pool,@CurrentUser()user:any,@Body()body:Record<string,unknown>){
   if(Object.keys(body).some(k=>!['name','phone','avatar_url'].includes(k)))throw new BadRequestException('Only name, phone and profile photo may be changed here');
@@ -20,7 +27,7 @@ export class ProfileController {
 }
 @Controller('notifications') @UseGuards(JwtGuard)
 export class NotificationsController {
- @Get() async list(@CurrentDb()pool:Pool,@CurrentUser()user:any){const records=await pool.query('SELECT id,lead_id,title,body,read_at,created_at,email_status FROM crm_notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50',[user.id]);const count=await pool.query('SELECT COUNT(*)::int AS count FROM crm_notifications WHERE user_id=$1 AND read_at IS NULL',[user.id]);return {data:{records:records.rows,unread:count.rows[0].count}};}
+ @Get() async list(@CurrentDb()pool:Pool,@CurrentUser()user:any){const records=await pool.query('SELECT id,lead_id,target_path,title,body,read_at,created_at,email_status FROM crm_notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50',[user.id]);const count=await pool.query('SELECT COUNT(*)::int AS count FROM crm_notifications WHERE user_id=$1 AND read_at IS NULL',[user.id]);return {data:{records:records.rows,unread:count.rows[0].count}};}
  @Patch(':id/read') async read(@CurrentDb()pool:Pool,@CurrentUser()user:any,@Param('id')id:string){if(id==='all')await pool.query('UPDATE crm_notifications SET read_at=NOW() WHERE user_id=$1 AND read_at IS NULL',[user.id]);else await pool.query('UPDATE crm_notifications SET read_at=NOW() WHERE id=$1 AND user_id=$2',[id,user.id]);return {success:true};}
 }
 const escape=(text:string)=>text.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
@@ -35,8 +42,15 @@ export class NotificationWorker {
   for(const lead of due.rows)await pool.query("SELECT crm_emit_lead_notification($1::uuid,'followup:'||($1::uuid)::text||':'||(NOW() AT TIME ZONE 'Asia/Kolkata')::date::text,'Follow-up due today',$2)",[lead.id,lead.name || 'Lead follow-up']);
   await pool.query("UPDATE crm_notifications SET email_status='needs_review' WHERE email_status='processing' AND locked_at<NOW()-INTERVAL '10 minutes'");
   const settings=await this.integrations.get(pool,'smtp',true);if(!settings.enabled)return;
+  await pool.query("UPDATE account_mail_outbox SET status='needs_review' WHERE status='processing' AND locked_at<NOW()-INTERVAL '10 minutes'");
   const {transporter,from}=await this.integrations.smtp(pool);
-  try{for(let index=0;index<20;index++){
+  try{
+   for(let index=0;index<10;index++){
+    const job=(await pool.query("UPDATE account_mail_outbox SET status='processing',locked_at=NOW(),attempts=attempts+1 WHERE id=(SELECT id FROM account_mail_outbox WHERE status='pending' AND available_at<=NOW() ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")).rows[0];if(!job)break;
+    try{const data=JSON.parse(this.integrations.decrypt(job.payload));const account=(await pool.query('SELECT email,password_hash FROM users WHERE id=$1 AND is_active=true',[job.user_id])).rows[0];if(!account||account.email!==job.recipient||createHash('sha256').update(account.password_hash).digest('hex')!==data.credentialHash){await pool.query("UPDATE account_mail_outbox SET status='cancelled',payload=NULL WHERE id=$1",[job.id]);continue;}const text=`Hello ${data.name}, your CRM temporary password is: ${data.password}. Sign in at ${data.loginUrl} and change your password before continuing.`;const sent=await transporter.sendMail({from,to:job.recipient,subject:'Your CRM temporary password',text,html:`<h2>Welcome to your CRM</h2><p>Hello ${escape(data.name)}</p><p>Temporary password: <strong>${escape(data.password)}</strong></p><p>Sign in: ${escape(data.loginUrl)}</p><p>Change this password before continuing.</p>`,messageId:`<${job.id}@crm.local>`});if(!sent.accepted?.length)throw new Error('Recipient rejected');await pool.query("UPDATE account_mail_outbox SET status='sent',payload=NULL WHERE id=$1",[job.id]);}
+    catch(error){const safe=['ECONNECTION','EDNS','EAUTH'].includes((error as {code?:string}).code || '')&&job.attempts<5;await pool.query("UPDATE account_mail_outbox SET status=$1,available_at=NOW()+INTERVAL '5 minutes' WHERE id=$2",[safe?'pending':'needs_review',job.id]);}
+   }
+   for(let index=0;index<20;index++){
    const job=(await pool.query(`UPDATE crm_notifications SET email_status='processing',locked_at=NOW(),email_attempts=email_attempts+1 WHERE id=(SELECT n.id FROM crm_notifications n JOIN users u ON u.id=n.user_id AND u.is_active=true WHERE email_status='pending' AND available_at<=NOW() ORDER BY n.created_at FOR UPDATE OF n SKIP LOCKED LIMIT 1) RETURNING *`)).rows[0];if(!job)break;
    const recipient=(await pool.query('SELECT email FROM users WHERE id=$1 AND is_active=true',[job.user_id])).rows[0];
    if(!recipient){await pool.query("UPDATE crm_notifications SET email_status='cancelled' WHERE id=$1",[job.id]);continue;}
@@ -45,5 +59,5 @@ export class NotificationWorker {
   }}finally{transporter.close();}
  }
 }
-@Module({controllers:[ProfileController,NotificationsController],providers:[NotificationWorker]})
+@Module({controllers:[ProfileController,NotificationsController,RolesController],providers:[NotificationWorker]})
 export class WorkspaceModule {}

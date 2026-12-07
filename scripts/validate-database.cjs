@@ -25,14 +25,14 @@ async function main() {
     await migrateTenant(pool);
     assert.equal((await pool.query('SELECT name FROM leads WHERE id=$1',[lead])).rows[0].name,'Preserve me');
     console.log('PASS: fresh schema and repeat migration preserve customer data');
-    const agent=(await pool.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Test Agent','agent@example.test','unused','agent',false) RETURNING id")).rows[0].id;
+    const agent=(await pool.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Test Agent','agent@example.test','unused','sales_executive',false) RETURNING id")).rows[0].id;
     await pool.query("INSERT INTO settings(key,value) VALUES('auto_assign_leads','true')");
     const leadsService=new LeadsService();
     const createdLead=await leadsService.createLead(pool,{first_name:'Auto Assigned',phone:'9000000011',next_followup_date:'2026-12-08'},user);
     assert.equal((await pool.query('SELECT assigned_to FROM leads WHERE id=$1',[createdLead.id])).rows[0].assigned_to,agent);
     assert.equal((await pool.query('SELECT assigned_to FROM tasks WHERE entity_id=$1',[createdLead.id])).rows[0].assigned_to,agent);
-    await assert.rejects(()=>leadsService.assertLeadAccess(pool,lead,{id:agent,role:'agent'}));
-    await leadsService.assertLeadAccess(pool,createdLead.id,{id:agent,role:'agent'});
+    await assert.rejects(()=>leadsService.assertLeadAccess(pool,lead,{id:agent,role:'sales_executive'}));
+    await leadsService.assertLeadAccess(pool,createdLead.id,{id:agent,role:'sales_executive'});
     console.log('PASS: automatic lead assignment, follow-up task ownership and record access');
     const manager=(await pool.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Manager A','managerA@example.test','unused','manager',false) RETURNING id")).rows[0].id;
     const managerB=(await pool.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Manager B','managerB@example.test','unused','manager',false) RETURNING id")).rows[0].id;
@@ -118,6 +118,24 @@ async function main() {
     await worker.processTenantOutbox(pool);assert.equal(sends,2);
     assert.equal((await pool.query('SELECT status FROM digimail_campaigns WHERE id=$1',[interrupted])).rows[0].status,'needs_review');
     console.log('PASS: concurrent durable mail workers send each fake job once; interrupted delivery is flagged without duplicate sends');
+
+    const {UsersService}=require('../backend/dist/modules/users/users.service');
+    const usersService=new UsersService(integrations);
+    const account=await usersService.createUser(name,{name:'Welcome Test',email:'welcome@example.test',role:'sales_executive',managerId:manager},user,'review');
+    assert(account.temporary_password.length>=12);assert.equal(account.email_status,'queued');
+    const job=(await pool.query('SELECT * FROM account_mail_outbox WHERE user_id=$1',[account.id])).rows[0];assert(!job.payload.includes(account.temporary_password));
+    assert.equal(JSON.parse(integrations.decrypt(job.payload)).password,account.temporary_password);
+    const sentMail=[];const welcomeWorker=new NotificationWorker({}, {}, {get:async()=>({enabled:true}),decrypt:value=>integrations.decrypt(value),smtp:async()=>({from:'fake@example.test',transporter:{sendMail:async mail=>{sentMail.push(mail);return {accepted:[mail.to]};},close(){}}})});
+    await Promise.all([welcomeWorker.process(pool),welcomeWorker.process(pool)]);await welcomeWorker.process(pool);
+    assert.equal(sentMail.filter(mail=>mail.to==='welcome@example.test'&&mail.text.includes(account.temporary_password)).length,1);
+    const sentJob=(await pool.query('SELECT status,payload FROM account_mail_outbox WHERE id=$1',[job.id])).rows[0];assert.equal(sentJob.status,'sent');assert.equal(sentJob.payload,null);
+    console.log('PASS: new user temporary password encrypted at rest, fake SMTP sent once and secret payload erased after acceptance');
+    await pool.query("INSERT INTO crm_roles(id,label,scope,permissions) VALUES('custom_invoice_only','Invoice only','own','[\"invoices.view\"]')");
+    const limited=(await pool.query("INSERT INTO users(name,email,password_hash,role) VALUES('Limited','limited@example.test','unused','custom_invoice_only') RETURNING id")).rows[0].id;
+    await pool.query('UPDATE leads SET assigned_to=$1 WHERE id=$2',[limited,createdLead.id]);
+    assert.equal((await pool.query('SELECT id FROM crm_notifications WHERE user_id=$1 AND lead_id=$2',[limited,createdLead.id])).rowCount,0);
+    console.log('PASS: role without lead access receives no lead notifications or lead email jobs');
+
   } finally {
     if(pool)await pool.end();
     if(created)await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);

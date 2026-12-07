@@ -3,3 +3,5 @@
 frontend-lint-results.json
 .env
 *.log
+
+.local-credentials/

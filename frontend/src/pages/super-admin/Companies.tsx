@@ -597,7 +597,7 @@ const SuperAdminCompanies = () => {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Company Name *</label>
-                  <input type="text" placeholder="Sharma Traders" value={createForm.name}
+                  <input type="text" placeholder="Company name" value={createForm.name}
                     onChange={(e) => handleNameChange(e.target.value)}
                     className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white" />
                 </div>
@@ -612,7 +612,7 @@ const SuperAdminCompanies = () => {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Admin Name *</label>
-                  <input type="text" placeholder="Ramesh Sharma" value={createForm.adminName}
+                  <input type="text" placeholder="Administrator name" value={createForm.adminName}
                     onChange={(e) => setCreateForm({ ...createForm, adminName: e.target.value })}
                     className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white" />
                 </div>

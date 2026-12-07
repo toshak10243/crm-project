@@ -1,5 +1,5 @@
 import {SuperAdminRoute,PrivateRoute,PublicRoute} from './RouteGuards';
-import {SuperAdminForgotPassword,SuperAdminChangePassword,SuperAdminDashboard,SuperAdminCompanies,SuperAdminCompanyDetail,SuperAdminPayments,SuperAdminSettings,SuperAdminInvoices,SuperAdminAuditLogs,SuperAdminBackgroundJobs,SuperAdminSystemHealth,SuperAdminSecurityCenter,Login,ForgotPassword,ResetPassword,ChangePassword,MasterDashboard,AddLeadPage,AllLeadsPage,ViewLeadPage,FollowupsPage,TodayBirthdayPage,BranchPage,FormFieldsPage,AdminUsersPage,MasterAdminsPage,SettingsPage,WorkReportPage,ProfilePage,IntegrationsPage,DigiMailPage,QuotationsPage,ViewQuotationPage,InvoicesPage,PublicQuotationView,PublicInvoiceView} from './lazy-pages';
+import {SuperAdminForgotPassword,SuperAdminChangePassword,SuperAdminDashboard,SuperAdminCompanies,SuperAdminCompanyDetail,SuperAdminPayments,SuperAdminSettings,SuperAdminInvoices,SuperAdminAuditLogs,SuperAdminBackgroundJobs,SuperAdminSystemHealth,SuperAdminSecurityCenter,Login,ForgotPassword,ResetPassword,ChangePassword,MasterDashboard,AddLeadPage,AllLeadsPage,ViewLeadPage,FollowupsPage,TodayBirthdayPage,RolesPage,BranchPage,FormFieldsPage,AdminUsersPage,MasterAdminsPage,SettingsPage,WorkReportPage,ProfilePage,IntegrationsPage,DigiMailPage,QuotationsPage,ViewQuotationPage,InvoicesPage,PublicQuotationView,PublicInvoiceView} from './lazy-pages';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 
 // Super Admin pages
@@ -143,6 +143,7 @@ export const router = createBrowserRouter([
     path: '/master/today-birthday',
     element: <PrivateRoute><TodayBirthdayPage /></PrivateRoute>,
   },
+  {path:'/master/roles',element:<PrivateRoute><RolesPage/></PrivateRoute>},
   // Master dropdown (Admin only)
   {
     path: '/master/branch',

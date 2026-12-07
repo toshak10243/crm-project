@@ -2,6 +2,18 @@
 
 Updated 7 December 2026. Work is local only. The supplied Hostinger invoice is a layout reference; its domain was not connected to this CRM.
 
+## Clean reset and configurable roles (7 December)
+
+The user-authorized local reset backed up the master and both old company databases, then replaced them with one fresh company, **CRM Workspace** (`crm-workspace`, database `crm_client_workspace`). Both old tenant databases were removed. Leads, documents, payments, sources, statuses, branches, templates, campaigns, custom roles and notifications were verified empty. Only four bootstrap accounts remain: Admin, Extra Admin, Manager and Sales. Sales reports to the new manager. Platform master access is preserved separately. Uploaded workspace files were moved into the reset backup.
+
+Fresh login details are in `.local-credentials/current.json` (gitignored); old tenant logins no longer work. Every bootstrap account must change its random temporary password at first login. Their `.test` emails are local placeholders; replace them with real recipient addresses before using email delivery. Complete company billing details before issuing invoices.
+
+**Users ? Administrators** contains Admin and Extra Admin. **Users ? Team members** contains Manager, Sales and future custom-role members. **Master ? Roles & permissions** creates custom roles with own-record or direct-team scope and explicit action permissions. Admin (including Extra Admin), Manager and Sales are fixed permission defaults. Legacy counselor/telecaller/accountant/agent options were removed from account creation. Settings, integrations, team administration and role administration remain admin-only. Backend permissions reload on every request; the UI syncs permissions periodically. Default role edits/deletion and deletion of in-use custom roles are blocked. The last active administrator cannot be removed.
+
+Account creation and credential email jobs commit together. Temporary passwords are encrypted in the durable outbox, sent through workspace SMTP, and erased from the job after SMTP acceptance. Superseded jobs are cancelled; changed recipient/password credentials are not sent. UI reports queue status instead of claiming email delivery. User updates and password resets also produce notifications. Lead, quotation, invoice, payment, role, source and status changes create internal notification/email jobs; no-op login timestamps and document views do not spam the inbox. Recipients must have the relevant record-view permission. Ambiguous deliveries require review rather than automatic duplicate sends.
+
+Reset backups: `.backups/clean-reset-2026-12-07T06-53-25-702Z`. They retain the old data for recovery and are not accessible through the CRM or tracked by Git. The reset helper requires an explicit `--execute`, checks localhost and expected database names, and refuses an existing target database; it is not an application startup seed.
+
 ## Admin, manager and sales workflow (7 December update)
 
 - Administrators retain full workspace access and may assign directly to managers or sales representatives. In **Team members**, select a sales role and its **Reports to manager**. Existing reporting relationships were not guessed or changed.
@@ -27,7 +39,7 @@ This builds and runs the API directly, with frontend hot reload. Restart this co
 
 For a fresh checkout, install dependencies separately in `backend` and `frontend`, copy the `.env.example` files, configure PostgreSQL/Redis/JWT secrets, then run `npm run setup:local` and `npm run migrate:local`. The local migration command backs up the master and registered tenant databases before additive migrations. It refuses non-local database hosts. Backups are in `.backups`; they contain private data and must not be published.
 
-Existing local account credentials were preserved. No demonstration password was installed into customer databases.
+The later clean reset replaced tenant accounts with four local bootstrap accounts; use the private credentials file described above.
 
 Login follow-up: the existing `sharma-traders` local workspace had an expired plan. Its prior subscription fields were saved under `.backups/local-trial-before-*.json` and it was restored to a 30-day local trial. Login now checks the same subscription constraints as protected requests. The session interceptor ignores anonymous and stale-account failures, shares concurrent token refreshes, preserves sessions during provider/server outages, and suppresses expiry dialogs on login. Seven auth-client regression scenarios and actual CRM/platform login plus authenticated access passed. Run `node scripts/check-auth-client.cjs` for the client regression check.
 

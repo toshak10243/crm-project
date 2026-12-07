@@ -1,7 +1,6 @@
 import {
   IsString,
   IsOptional,
-  IsIn,
   IsBoolean,
   IsEmail,
   IsUUID,
@@ -33,7 +32,7 @@ export class UpdateUserDto {
   username?: string;
 
   @IsOptional()
-  @IsIn(['admin', 'manager', 'agent', 'sales_executive', 'extra_admin', 'counselor', 'telecaller', 'accountant'])
+  @IsString()
   role?: string;
 
   @IsOptional()

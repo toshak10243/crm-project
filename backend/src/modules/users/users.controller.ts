@@ -1,3 +1,4 @@
+import {DEFAULT_ROLES} from '../../common/security/role-permissions';
 import {
   Controller,
   Get,
@@ -78,13 +79,7 @@ export class UsersController {
   @Roles('admin', 'manager')
   async getRoles() {
     return {
-      data: [
-        { id: 'admin', name: 'Admin', label: 'Administrator' },
-        { id: 'manager', name: 'Manager', label: 'Team Manager' },
-        { id: 'counselor', name: 'Counselor', label: 'Sales Counselor / Rep' },
-        { id: 'telecaller', name: 'Telecaller', label: 'Telecaller' },
-        { id: 'accountant', name: 'Accountant', label: 'Finance Accountant' },
-      ],
+      data:DEFAULT_ROLES.map(role=>({id:role.id,name:role.label,label:role.label})),
       message: 'Roles fetched successfully',
     };
   }
@@ -147,7 +142,7 @@ export class UsersController {
     );
     return {
       data: result,
-      message: 'User created. Share the temporary credentials securely.',
+      message: 'User created. Temporary password email queued.',
     };
   }
 

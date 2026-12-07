@@ -10,6 +10,8 @@ interface User {
   avatarUrl?: string;
   username?: string;
   role?: string;
+  permissions?: string[];
+  scope?: string;
   mustChangePassword?: boolean;
   companySlug?: string;
 }

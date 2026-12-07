@@ -1,3 +1,4 @@
+import {can} from '../../lib/permissions';
 import DocumentAssignment from '../../components/finance/DocumentAssignment';
 import {useAuthStore} from '../../store/auth.store';
 import React, { useState } from 'react';
@@ -85,7 +86,8 @@ const getDefaultDueDateFormatted = () => {
 };
 
 const QuotationsPage: React.FC = () => {
-  const owner=useAuthStore(state=>['admin','extra_admin'].includes(state.user?.role || ''));
+  const {data:quoteCompany}=useQuery({queryKey:['settings-about-company'],queryFn:async()=>(await api.get('/settings/about-company')).data.data});
+  const roleUser=useAuthStore(state=>state.user);const owner=can(roleUser,'quotations.delete');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -162,6 +164,7 @@ const QuotationsPage: React.FC = () => {
 
   // 2. Fetch Leads for Dropdown Selection
   const { data: leadsData } = useQuery({
+    enabled:can(roleUser,'leads.view'),
     queryKey: ['finance-leads-dropdown'],
     queryFn: async () => {
       const res = await api.get('/leads?limit=100');
@@ -201,7 +204,7 @@ const QuotationsPage: React.FC = () => {
     setFormGstApplication(prev.gst_type || 'cgst_sgst');
     setFormGstRate(prev.gst_rate !== undefined ? Number(prev.gst_rate) : 18);
     setFormPlaceOfSupply(prev.place_of_supply || 'Rajasthan');
-    setFormPreparedBy(prev.prepared_by || 'DigiInk Solutions');
+    setFormPreparedBy(prev.prepared_by || roleUser?.name || 'Your team');
     if (prev.payment_due_date) setFormPaymentDueDate(prev.payment_due_date);
     if (prev.payment_method) setFormPaymentMethod(prev.payment_method);
     if (prev.notes) setFormNotes(prev.notes);
@@ -355,7 +358,7 @@ const QuotationsPage: React.FC = () => {
     setFormClientPhone(q.client_phone || '');
     setFormClientAddress(q.client_address || '');
     setFormClientGstin(q.client_gstin || '');
-    setFormPreparedBy(q.prepared_by || 'DigiInk Solutions');
+    setFormPreparedBy(q.prepared_by || roleUser?.name || 'Your team');
     setFormPlaceOfSupply(q.place_of_supply || 'Rajasthan');
     if (q.quotation_date) setFormQuotationDate(q.quotation_date.split('T')[0]);
     if (q.valid_until) setFormValidUntil(q.valid_until.split('T')[0]);
@@ -530,7 +533,7 @@ const QuotationsPage: React.FC = () => {
   // WhatsApp share
   const handleShareWhatsApp = (q: Quotation) => {
     const link = `${window.location.origin}/quote/${q.public_token}`;
-    const text = `Hello ${q.client_name},\n\nPlease find the official quotation from DigiInk Solutions for "${q.title}" (Quote: ${q.quote_number}, Total: ₹${Number(q.total_amount).toLocaleString('en-IN')}).\n\nYou can review details and approve/accept the quotation directly here:\n${link}\n\nThank you!\nDigiInk Solutions`;
+    const text = `Hello ${q.client_name},\n\nPlease find the official quotation from ${quoteCompany?.companyName || 'your company'} for "${q.title}" (Quote: ${q.quote_number}, Total: ₹${Number(q.total_amount).toLocaleString('en-IN')}).\n\nYou can review details and approve/accept the quotation directly here:\n${link}\n\nThank you!\n${quoteCompany?.companyName || 'Your team'}`;
     const url = `https://api.whatsapp.com/send?phone=${encodeURIComponent(q.client_phone || '')}&text=${encodeURIComponent(text)}`;
     window.open(url, '_blank');
   };
@@ -715,7 +718,7 @@ const QuotationsPage: React.FC = () => {
                     type="text"
                     value={formPreparedBy}
                     onChange={(e) => setFormPreparedBy(e.target.value)}
-                    placeholder="DigiInk Solutions"
+                    placeholder="Prepared by"
                     className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#003884]"
                   />
                 </div>
@@ -1180,7 +1183,7 @@ const QuotationsPage: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-3">
-                <button
+                {can(roleUser,'quotations.create') && <button
                   type="button"
                   onClick={handleOpenCreate}
                   className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-[#003884] hover:bg-[#002860] active:scale-98 transition rounded-xl shadow-xs cursor-pointer"
@@ -1189,7 +1192,7 @@ const QuotationsPage: React.FC = () => {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
                   </svg>
                   <span>Create Quotation</span>
-                </button>
+                </button>}
               </div>
             </div>
 
@@ -1338,7 +1341,7 @@ const QuotationsPage: React.FC = () => {
                               </button>
 
                               {/* Convert to Invoice */}
-                              {q.status !== 'converted' ? (
+                              {can(roleUser,'quotations.edit') && can(roleUser,'invoices.create') && (q.status !== 'converted' ? (
                                 <button
                                   type="button"
                                   onClick={() => convertToInvoiceMutation.mutate(q.id)}
@@ -1351,10 +1354,10 @@ const QuotationsPage: React.FC = () => {
                                 <span className="text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
                                   Invoiced
                                 </span>
-                              )}
+                              ))}
 
                               {/* Edit */}
-                              <button
+                              {can(roleUser,'quotations.edit') && <button
                                 type="button"
                                 onClick={() => handleEdit(q)}
                                 title="Edit Quotation"
@@ -1363,7 +1366,7 @@ const QuotationsPage: React.FC = () => {
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                                 </svg>
-                              </button>
+                              </button>}
 
                               {/* Delete */}
                               {owner && <button

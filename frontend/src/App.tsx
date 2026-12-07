@@ -1,3 +1,4 @@
+import PermissionSync from './components/PermissionSync';
 import { useAuthStore } from './store/auth.store';
 import { useState, useEffect, Suspense, useMemo } from 'react';
 import { RouterProvider } from 'react-router-dom';
@@ -45,7 +46,7 @@ function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <Suspense fallback={<div role="status" className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading workspace…</div>}><RouterProvider router={router} /></Suspense>
+      <PermissionSync/><Suspense fallback={<div role="status" className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading workspace…</div>}><RouterProvider router={router} /></Suspense>
       <SessionExpiredModal
         isOpen={showExpiredModal && window.location.pathname !== '/login'}
         onLoginAgain={handleLoginAgain}

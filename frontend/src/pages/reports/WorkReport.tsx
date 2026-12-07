@@ -71,19 +71,7 @@ const WorkReportPage: React.FC = () => {
     staleTime: 60 * 1000,
   });
 
-  const company = aboutData || {
-    companyName: 'DigiInk Solutions',
-    brandName: 'DigiInk CRM',
-    logoUrl: '',
-    tagline: 'Enterprise Lead Management & Business Automation System',
-    gstin: '08AGHPP4568R1ZD',
-    pan: 'ABCDE1234F',
-    email: 'support@digiinksolutions.com',
-    phone: '+91 9024154995',
-    website: 'https://www.digiinksolutions.com',
-    city: 'Jaipur',
-    state: 'Rajasthan',
-  };
+  const company: AboutCompanyInfo = aboutData || {companyName:'CRM Workspace',brandName:'CRM Workspace'};
 
   // 2. Fetch Managers List
   const { data: managersData } = useQuery({

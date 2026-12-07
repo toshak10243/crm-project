@@ -10,6 +10,7 @@ interface AdminUserItem {
   email: string;
   phone?: string;
   role: string;
+  email_status?: string;
   manager_id?: string;
   branch_id?: string;
   branch_name?: string;
@@ -30,9 +31,10 @@ const AdminUsersPage: React.FC = () => {
   const [activeUser, setActiveUser] = useState<AdminUserItem | null>(null);
 
   // Form Fields matching Screenshot 2 & 3
+  const {data:roleDefinitions=[]}=useQuery<{id:string;label:string;scope:string}[]>({queryKey:['team-roles'],queryFn:async()=>(await api.get('/roles')).data.data.roles});
   const [formRole,setFormRole]=useState('sales_executive');
   const [formManagerId,setFormManagerId]=useState('');
-  const {data:managerOptions=[]}=useQuery<AdminUserItem[]>({queryKey:['team-manager-options'],queryFn:async()=>(await api.get('/users',{params:{role:'manager',isActive:true,limit:500}})).data.data});
+  const {data:managerOptions=[]}=useQuery<AdminUserItem[]>({queryKey:['team-manager-options'],queryFn:async()=>(await api.get('/users',{params:{role:'supervisors',isActive:true,limit:500}})).data.data});
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formPassword, setFormPassword] = useState('');
@@ -44,10 +46,12 @@ const AdminUsersPage: React.FC = () => {
 
   // 1. Fetch Users from real database
   const { data: usersData, isLoading } = useQuery({
+    refetchInterval:30000,
     queryKey: ['admin-users', page, rowsPerPage, search],
     queryFn: async () => {
       const params: any = {
         page,
+        role: 'team',
         limit: rowsPerPage,
       };
       if (search.trim()) params.search = search.trim();
@@ -114,7 +118,7 @@ const AdminUsersPage: React.FC = () => {
     onSuccess: (response) => {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
       queryClient.invalidateQueries({queryKey:['team-manager-options']});
-      setAlertMessage({ text: response.data?.temporary_password ? `Team member created. Temporary password: ${response.data.temporary_password}` : 'Team member created. Use the temporary password you entered.', type: 'success' });
+      setAlertMessage({ text: response.data?.temporary_password ? `Email queued. One-time temporary password: ${response.data.temporary_password}` : 'Team member created. Temporary password email queued.', type: 'success' });
       closeModal();
     },
     onError: (err: any) => {
@@ -184,7 +188,7 @@ const AdminUsersPage: React.FC = () => {
         phone: formPhone.trim() || null,
         branchId: formBranchId || null,
         role: formRole,
-        managerId: ['manager','admin','extra_admin'].includes(formRole)?'':formManagerId,
+        managerId: roleDefinitions.find(role=>role.id===formRole)?.scope==='team'?'':formManagerId,
       };
       if (formPassword.trim()) {
         payload.password = formPassword.trim();
@@ -196,7 +200,7 @@ const AdminUsersPage: React.FC = () => {
         email: formEmail.trim(),
         phone: formPhone.trim() || null,
         branchId: formBranchId || null,
-        role: formRole,managerId: ['manager','admin','extra_admin'].includes(formRole)?'':formManagerId,
+        role: formRole,managerId: roleDefinitions.find(role=>role.id===formRole)?.scope==='team'?'':formManagerId,
       };
       // Direct password update from admin side without asking for old password
       if (formPassword.trim()) {
@@ -316,11 +320,11 @@ const AdminUsersPage: React.FC = () => {
                       }`}
                   >
                     <td className="py-3.5 px-5 font-semibold text-slate-800">{u.name}</td>
-                    <td className="py-3.5 px-5 text-slate-600">{u.email}</td>
+                    <td className="py-3.5 px-5 text-slate-600">{u.email}{u.email_status&&<small className="block mt-1 text-[10px] text-slate-400">Password email: {u.email_status}</small>}</td>
                     {/* Password is kept secure as masked dots for security */}
                     <td className="py-3.5 px-5 text-slate-400 font-mono tracking-widest text-sm">••••••••</td>
                     <td className="py-3.5 px-5 text-slate-700 font-mono">{u.phone || '-'}</td>
-                    <td className="py-3.5 px-5 text-slate-700 capitalize">{u.role || 'Manager'}</td>
+                    <td className="py-3.5 px-5 text-slate-700 capitalize">{roleDefinitions.find(role=>role.id===u.role)?.label || u.role}</td>
                     <td className="py-3.5 px-5 text-slate-700">{u.branch_name || 'Head Office'}</td>
                     <td className="py-3.5 px-5 text-slate-600">CRM</td>
                     <td className="py-3.5 px-5 text-right">
@@ -467,8 +471,8 @@ const AdminUsersPage: React.FC = () => {
                   />
                 </div>
 
-                <label className="block font-semibold text-slate-700">Role<select value={formRole} onChange={e=>{setFormRole(e.target.value);setFormManagerId('');}} className="block w-full border rounded-lg p-3 mt-1"><option value="manager">Manager</option><option value="sales_executive">Sales representative</option><option value="agent">User / agent</option><option value="counselor">Counselor</option><option value="telecaller">Telecaller</option><option value="admin">Administrator</option><option value="extra_admin">Additional administrator</option><option value="accountant">Accountant</option></select></label>
-                {!['manager','admin','extra_admin'].includes(formRole)&&<label className="block font-semibold text-slate-700">Reports to manager<select value={formManagerId} onChange={e=>setFormManagerId(e.target.value)} className="block w-full border rounded-lg p-3 mt-1"><option value="">No manager / direct admin</option>{managerOptions.filter(m=>m.id!==activeUser?.id).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
+                <label className="block font-semibold text-slate-700">Role<select value={formRole} onChange={e=>{setFormRole(e.target.value);setFormManagerId('');}} className="block w-full border rounded-lg p-3 mt-1">{roleDefinitions.filter(role=>!['admin','extra_admin'].includes(role.id)).map(role=><option key={role.id} value={role.id}>{role.label}</option>)}</select></label>
+                {roleDefinitions.find(role=>role.id===formRole)?.scope!=='team'&&<label className="block font-semibold text-slate-700">Reports to manager<select value={formManagerId} onChange={e=>setFormManagerId(e.target.value)} className="block w-full border rounded-lg p-3 mt-1"><option value="">No manager / direct admin</option>{managerOptions.filter(m=>m.id!==activeUser?.id).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
                 {/* Branch */}
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1.5">Branch</label>

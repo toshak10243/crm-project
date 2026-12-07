@@ -1,3 +1,4 @@
+import {can} from '../../lib/permissions';
 import {useAuthStore} from '../../store/auth.store';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -99,7 +100,7 @@ const DEFAULT_WA_TEMPLATES = [
 ];
 
 const AllLeadsPage: React.FC = () => {
-  const role=useAuthStore(state=>state.user?.role);const owner=['admin','extra_admin'].includes(role || '');const teamAccess=owner || role==='manager';
+  const user=useAuthStore(state=>state.user);const owner=can(user,'leads.delete');const teamAccess=can(user,'leads.assign');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -810,17 +811,17 @@ const AllLeadsPage: React.FC = () => {
               </button>
 
               {/* Add Lead Button */}
-              <button
+              {can(user,'leads.create') && <button
                 type="button"
                 onClick={() => navigate('/master/addLead')}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#0b3b75] hover:bg-[#082b57] text-white text-xs font-semibold rounded-lg shadow-xs transition-colors"
               >
                 <span className="text-sm leading-none font-bold">+</span>
                 <span>Add Lead</span>
-              </button>
+              </button>}
 
               {/* Upload Button */}
-              {owner && <button
+              {can(user,'leads.import') && <button
                 type="button"
                 onClick={() => {
                   setUploadFileError('');
@@ -1012,7 +1013,7 @@ const AllLeadsPage: React.FC = () => {
                           className="absolute right-0 top-9 w-44 bg-white rounded-lg border border-slate-200 shadow-lg py-1.5 z-30 text-xs font-medium text-slate-700 animate-in fade-in"
                         >
                           {/* Edit - opens Update Lead Modal matching reference */}
-                          <button
+                          {can(user,'leads.edit') && <button
                             type="button"
                             onClick={() => handleOpenEditLead(lead)}
                             className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 text-slate-700 text-left"
@@ -1021,7 +1022,7 @@ const AllLeadsPage: React.FC = () => {
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                             </svg>
                             <span>Edit</span>
-                          </button>
+                          </button>}
 
                           {/* Delete */}
                           {owner && <button
@@ -2557,7 +2558,7 @@ const AllLeadsPage: React.FC = () => {
                                     <td className="px-4 py-2 text-slate-500 font-mono text-[11px]">
                                       {formatTime(item.created_at ? new Date(item.created_at).toTimeString().slice(0, 5) : '')}
                                     </td>
-                                    <td className="px-4 py-2 font-medium text-slate-700">{item.updated_by_name || 'Burhan Ezzy'}</td>
+                                    <td className="px-4 py-2 font-medium text-slate-700">{item.updated_by_name || 'CRM user'}</td>
                                   </tr>
                                 ))}
                               </tbody>

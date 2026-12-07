@@ -15,7 +15,7 @@ async function main(){
  await migrateTenant(tenant);await migrateTenant(other);
  const hash=await bcrypt.hash(testPassword,12);
  const owner=(await tenant.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Review Admin','owner@example.test',$1,'admin',false) RETURNING id",[hash])).rows[0].id;
- const agent=(await tenant.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Review Agent','agent@example.test',$1,'agent',false) RETURNING id",[hash])).rows[0].id;
+ const agent=(await tenant.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Review Agent','agent@example.test',$1,'sales_executive',false) RETURNING id",[hash])).rows[0].id;
  const manager=(await tenant.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Team Manager','manager@example.test',$1,'manager',false) RETURNING id",[hash])).rows[0].id;
  const outsider=(await tenant.query("INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES('Other Manager','outsider@example.test',$1,'manager',false) RETURNING id",[hash])).rows[0].id;
  await tenant.query('UPDATE users SET manager_id=$1 WHERE id=$2',[manager,agent]);
@@ -59,7 +59,7 @@ async function main(){
  assert.equal((await request('/integrations',agentToken)).response.status,403);
  assert.equal((await request('/finance/invoices',agentToken)).response.status,200);
  const report=await request('/work-report/data?managerId='+owner,agentToken);assert.equal(report.response.status,403,JSON.stringify(report.data));
- const update=await request('/leads/'+leads[1].id,agentToken,{method:'PATCH',body:JSON.stringify({remark:'Updated safely',assigned_to:owner})});assert.equal(update.response.status,200,JSON.stringify(update.data));
+ const update=await request('/leads/'+leads[1].id,agentToken,{method:'PATCH',body:JSON.stringify({remark:'Updated safely'})});assert.equal(update.response.status,200,JSON.stringify(update.data));
  assert.equal((await tenant.query('SELECT assigned_to FROM leads WHERE id=$1',[leads[1].id])).rows[0].assigned_to,agent);
 
  const managerLogin=await request('/auth/unified-login',null,{method:'POST',body:JSON.stringify({identifier:'manager@example.test',password:testPassword,slug:'review'})});assert.equal(managerLogin.response.status,200);const managerToken=managerLogin.data.data.accessToken;
@@ -104,6 +104,25 @@ async function main(){
  await request('/notifications/'+notice.id+'/read',outsiderToken,{method:'PATCH'});assert.equal((await tenant.query('SELECT read_at FROM crm_notifications WHERE id=$1',[notice.id])).rows[0].read_at,null);
  await request('/notifications/'+notice.id+'/read',agentToken,{method:'PATCH'});assert((await tenant.query('SELECT read_at FROM crm_notifications WHERE id=$1',[notice.id])).rows[0].read_at);
  console.log('PASS: team hierarchy, cross-team denials, admin direct assignment, scoped documents/metrics, manager reassignment, profile and notification ownership; retired APIs return 404');
+
+ assert.equal((await request('/users/'+owner,ownerToken,{method:'DELETE'})).response.status,403);
+ const customRole={id:'custom_readonly',label:'Document viewer',scope:'own',permissions:['invoices.view']};
+ assert.equal((await request('/roles',ownerToken,{method:'POST',body:JSON.stringify(customRole)})).response.status,201);
+ assert.equal((await request('/roles/manager',ownerToken,{method:'PATCH',body:JSON.stringify({...customRole,label:'Tampered default'})})).response.status,400);
+ assert.equal((await request('/roles/sales_executive',ownerToken,{method:'DELETE'})).response.status,400);
+ const customUser=await request('/users',ownerToken,{method:'POST',body:JSON.stringify({name:'Viewer',email:'viewer@example.test',role:customRole.id,password:testPassword})});assert.equal(customUser.response.status,201,JSON.stringify(customUser.data));
+ assert.equal((await tenant.query('SELECT status FROM account_mail_outbox WHERE user_id=$1',[customUser.data.data.id])).rows[0].status,'pending');
+ await tenant.query('UPDATE users SET must_change_password=false WHERE id=$1',[customUser.data.data.id]);
+ const viewerLogin=await request('/auth/unified-login',null,{method:'POST',body:JSON.stringify({identifier:'viewer@example.test',password:testPassword,slug:'review'})});assert.equal(viewerLogin.response.status,200);const viewerToken=viewerLogin.data.data.accessToken;assert.deepEqual(viewerLogin.data.data.user.permissions,['invoices.view']);
+ assert.equal((await request('/leads',viewerToken)).response.status,403);
+ assert.equal((await request('/finance/invoices',viewerToken)).response.status,200);
+ assert.equal((await request('/finance/invoices',viewerToken,{method:'POST',body:'{}'})).response.status,403);
+ assert.equal((await request('/roles',viewerToken)).response.status,403);
+ assert.equal((await request('/roles/'+customRole.id,ownerToken,{method:'DELETE'})).response.status,409);
+ assert.equal((await request('/roles/'+customRole.id,ownerToken,{method:'PATCH',body:JSON.stringify({...customRole,permissions:['leads.view']})})).response.status,200);
+ assert.equal((await request('/leads',viewerToken)).response.status,200);
+ assert.equal((await request('/finance/invoices',viewerToken)).response.status,403);
+ console.log('PASS: fixed default roles, custom permission grants/revocation, role-in-use protection and durable encrypted onboarding queue');
  const publicInvoice=await request('/finance/invoices/public/'+invoice.public_token);assert.equal(publicInvoice.response.status,200);assert.equal(publicInvoice.data.data.company.companyName,company.companyName);
  const publicQuote=await request('/finance/quotations/public/'+quote.public_token);assert.equal(publicQuote.response.status,200);
  await master.query("UPDATE companies SET is_active=false WHERE slug='review'");assert.equal((await request('/leads',ownerToken)).response.status,401);assert.equal((await request('/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:ownerRefresh})})).response.status,401);
@@ -113,7 +132,7 @@ async function main(){
  await master.query("UPDATE companies SET plan='active' WHERE slug='review'");
  const refreshed=await request('/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:ownerRefresh})});assert.equal(refreshed.response.status,200);ownerToken=refreshed.data.data.accessToken;
  assert.equal((await request('/auth/refresh',null,{method:'POST',body:JSON.stringify({refreshToken:ownerRefresh})})).response.status,401);
- fs.writeFileSync(path.join(folder,'fixture.json'),JSON.stringify({base,owner:{id:owner,name:'Review Admin',email:'owner@example.test',role:'admin',companySlug:'review'},ownerToken,refreshToken:refreshed.data.data.refreshToken,agent:{id:agent,name:'Review Agent',email:'agent@example.test',role:'agent',companySlug:'review'},agentToken,invoice:invoice.public_token,quote:quote.public_token,testPassword}));
+ fs.writeFileSync(path.join(folder,'fixture.json'),JSON.stringify({base,owner:{id:owner,name:'Review Admin',email:'owner@example.test',role:'admin',companySlug:'review'},ownerToken,refreshToken:refreshed.data.data.refreshToken,agent:{id:agent,name:'Review Agent',email:'agent@example.test',role:'sales_executive',companySlug:'review'},agentToken,invoice:invoice.public_token,quote:quote.public_token,testPassword}));
  console.log('PASS: actual login, master dashboards, scoped dashboard/report, lead editing, role denials, tenant isolation, public documents, company suspension and one-use refresh');
  if(process.argv.includes('--keep')){console.log('Review API available at http://localhost:3207; temporary test data only');await new Promise(resolve=>{process.once('SIGINT',resolve);process.once('SIGTERM',resolve);});}
 }

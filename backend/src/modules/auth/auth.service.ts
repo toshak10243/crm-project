@@ -1,3 +1,4 @@
+import {resolveRole} from '../../common/security/role-permissions';
 // Admin aur User ki saari auth logic yahan hai
 // Login (email/phone/username), OTP, Redis rate limiting, token blacklist
 
@@ -72,7 +73,7 @@ export class AuthService {
        AND is_active = true`,
       [identifier],
     );
-    return result.rows[0] || null;
+    const user=result.rows[0];if(!user)return null;return {...user,roleDefinition:await resolveRole(pool,user.role)};
   }
 
   // Admin/User login -- email, phone, ya username se
@@ -169,6 +170,7 @@ export class AuthService {
           phone: user.phone,
           username: user.username,
           role: user.role,
+          permissions:user.roleDefinition.permissions,scope:user.roleDefinition.scope,
           mustChangePassword: user.must_change_password,
                 avatarUrl:user.avatar_url,
           companySlug: dto.slug,
@@ -652,7 +654,7 @@ export class AuthService {
         throw new NotFoundException('User not found');
       }
 
-      return result.rows[0];
+      const user=result.rows[0];const definition=await resolveRole(clientPool,user.role);return {...user,permissions:definition.permissions,scope:definition.scope};
     } finally {
       await clientPool.end();
     }
@@ -810,6 +812,7 @@ export class AuthService {
                 phone: user.phone,
                 username: user.username,
                 role: user.role,
+                permissions:user.roleDefinition.permissions,scope:user.roleDefinition.scope,
                 mustChangePassword: user.must_change_password,
                 avatarUrl:user.avatar_url,
                 companySlug: company.slug,

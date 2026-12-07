@@ -1,3 +1,4 @@
+import {permitted} from '../../common/security/role-permissions';
 import { ForbiddenException,BadRequestException } from '@nestjs/common';
 import {
   Controller,
@@ -86,7 +87,7 @@ export class LeadsController {
     @CurrentUser() user: any,
     @Body() dto: CreateLeadDto,
   ) {
-    if (!isOwner(user)) { dto.assigned_to = user.role==='manager' ? dto.assigned_to || user.id : user.id; dto.branch_id = user.branchId; }
+    if (!isOwner(user)) { dto.assigned_to = permitted(user,'leads.assign') ? dto.assigned_to || user.id : user.id; dto.branch_id = user.branchId; }
     if (dto.assigned_to) await assertAssignment(dbPool,user,dto.assigned_to);
     const lead = await this.leadsService.createLead(dbPool, dto, user.id);
     return {
@@ -104,7 +105,7 @@ export class LeadsController {
     @Body() body: any,
   ) {
     if(!Array.isArray(body.lead_ids)||!body.lead_ids.length||body.lead_ids.length>500)throw new BadRequestException('Select between 1 and 500 leads');
-    if(!isOwner(user)&&(user.role!=='manager'||!['assign','followup','status'].includes(body.action)))throw new ForbiddenException('Bulk action is not permitted');
+    if(!isOwner(user)&&(!['assign','followup','status','delete'].includes(body.action)))throw new ForbiddenException('Bulk action is not permitted');
     const connection=await dbPool.connect();
     try{
       await connection.query('BEGIN');
@@ -183,7 +184,7 @@ export class LeadsController {
     @Body() body: any,
   ) {
     await this.leadsService.assertLeadAccess(dbPool, id, user);
-    if (!isOwner(user) && user.role!=='manager') delete body.assigned_to;
+    if (!permitted(user,'leads.assign')) delete body.assigned_to;
     if (!isOwner(user)) delete body.branch_id;
     if (body.assigned_to) await assertAssignment(dbPool,user,body.assigned_to);
     const lead = await this.leadsService.updateLead(dbPool, id, body, user);
@@ -195,7 +196,8 @@ export class LeadsController {
 
   // DELETE /api/leads/:id - Soft delete lead
   @Delete(':id')
-  async deleteLead(@CurrentDb() dbPool: Pool, @Param('id') id: string) {
+  async deleteLead(@CurrentDb() dbPool: Pool, @Param('id') id: string,@CurrentUser()user:any) {
+    await this.leadsService.assertLeadAccess(dbPool,id,user);
     const res = await this.leadsService.deleteLead(dbPool, id);
     return {
       data: res,

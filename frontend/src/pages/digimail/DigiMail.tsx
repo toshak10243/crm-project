@@ -72,11 +72,11 @@ const DigiMailPage: React.FC = () => {
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<string>>(new Set());
 
   // Compose State
-  const DEFAULT_SUBJECT = 'Important Update from DigiInk Solutions for {{name}}';
+  const DEFAULT_SUBJECT = 'Important Update from Your company for {{name}}';
   const DEFAULT_HTML_CONTENT = `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0;">
   <div style="background: linear-gradient(135deg, #003884, #002860); padding: 26px 20px; text-align: center; color: #ffffff;">
     <h1 style="margin: 0; font-size: 22px; font-weight: 700;">Hello, {{name}}!</h1>
-    <p style="margin: 6px 0 0; font-size: 13px; opacity: 0.9;">DigiInk Solutions • Enterprise CRM</p>
+    <p style="margin: 6px 0 0; font-size: 13px; opacity: 0.9;">Your company • Enterprise CRM</p>
   </div>
   <div style="padding: 24px; color: #334155; font-size: 14px; line-height: 1.6;">
     <p>Dear <strong>{{name}}</strong>,</p>
@@ -85,10 +85,10 @@ const DigiMailPage: React.FC = () => {
     <div style="margin: 18px 0; padding: 12px 16px; background: #f8fafc; border-left: 4px solid #003884; border-radius: 4px; font-size: 13px; color: #1e293b;">
       <strong>Note:</strong> We are committed to providing you with seamless 24/7 assistance and rapid onboarding.
     </div>
-    <p style="margin-top: 24px;">Warm regards,<br><strong style="color: #003884;">Team DigiInk Solutions</strong></p>
+    <p style="margin-top: 24px;">Warm regards,<br><strong style="color: #003884;">Team Your company</strong></p>
   </div>
   <div style="background: #f1f5f9; padding: 12px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0;">
-    © 2026 DigiInk Solutions. All rights reserved.
+    © 2026 Your company. All rights reserved.
   </div>
 </div>`;
 
@@ -691,7 +691,7 @@ const DigiMailPage: React.FC = () => {
                 {name:'Welcome',subject:'Welcome — thank you for connecting',message:'Thank you for getting in touch. We look forward to understanding your requirements and helping your business grow.'},
                 {name:'Follow-up',subject:'Following up on our conversation',message:'It was a pleasure speaking with you. Please let us know if you have any questions about the proposal or would like to discuss the next steps.'},
                 {name:'Meeting reminder',subject:'A quick reminder about our meeting',message:'We look forward to our upcoming discussion. Please reply to this email if you need to reschedule or have any questions.'}
-              ].map(layout=><button key={layout.name} type="button" className="bg-white rounded-lg border border-blue-100 px-3 py-2 text-xs font-semibold text-[#003884] hover:bg-blue-50" onClick={()=>{setEmailSubject(layout.subject);const brand=String(mailCompany?.brandName || mailCompany?.companyName || 'Your team').replace(/[<>&]/g,'');setHtmlContent(`<div style="background:#f1f5f9;padding:28px;font-family:Arial,sans-serif"><div style="max-width:600px;margin:auto;background:white;border-radius:12px;overflow:hidden"><div style="background:#003884;color:white;padding:24px;font-size:20px;font-weight:bold">${brand}</div><div style="padding:28px;color:#334155;line-height:1.8"><h2 style="color:#0f172a;font-size:22px">${layout.subject}</h2><p>Hello [Client Name],</p><p>${layout.message}</p><p>Best regards,<br><strong>${brand}</strong></p></div><div style="padding:16px 28px;background:#f8fafc;font-size:12px;color:#64748b">Reply to this email to reach our team.</div></div></div>`);}}>{layout.name}</button>)}</div>{!smtp?.enabled&&<a href="/settings#sec-integrations" className="block mt-3 text-xs font-semibold text-blue-700">Connect your business email in Settings to enable sending →</a>}</div>
+              ].map(layout=><button key={layout.name} type="button" className="bg-white rounded-lg border border-blue-100 px-3 py-2 text-xs font-semibold text-[#003884] hover:bg-blue-50" onClick={()=>{setEmailSubject(layout.subject);const brand=String(mailCompany?.brandName || mailCompany?.companyName || 'Your team').replace(/[<>&]/g,'');setHtmlContent(`<div style="background:#f1f5f9;padding:28px;font-family:Arial,sans-serif"><div style="max-width:600px;margin:auto;background:white;border-radius:12px;overflow:hidden"><div style="background:#003884;color:white;padding:24px;font-size:20px;font-weight:bold">${brand}</div><div style="padding:28px;color:#334155;line-height:1.8"><h2 style="color:#0f172a;font-size:22px">${layout.subject}</h2><p>Hello [Client Name],</p><p>${layout.message}</p><p>Best regards,<br><strong>${brand}</strong></p></div><div style="padding:16px 28px;background:#f8fafc;font-size:12px;color:#64748b">Reply to this email to reach our team.</div></div></div>`);}}>{layout.name}</button>)}</div>{!smtp?.enabled&&<a href="/integrations" className="block mt-3 text-xs font-semibold text-blue-700">Connect your business email in Integrations to enable sending →</a>}</div>
               {/* SIDE-BY-SIDE CONTAINER: Left (Editor) vs Right (Live Rendered Preview) */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
                 {/* Left: Code Editor */}
@@ -1046,7 +1046,7 @@ const DigiMailPage: React.FC = () => {
                     type="text"
                     value={newTemplateSubject}
                     onChange={(e) => setNewTemplateSubject(e.target.value)}
-                    placeholder="e.g. Welcome to DigiInk CRM, {{name}}!"
+                    placeholder="e.g. Welcome to Your CRM, {{name}}!"
                     className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none"
                   />
                 </div>

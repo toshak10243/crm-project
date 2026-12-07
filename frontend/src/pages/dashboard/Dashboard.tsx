@@ -1,3 +1,6 @@
+import {can} from '../../lib/permissions';
+import {useAuthStore} from '../../store/auth.store';
+import {Link} from 'react-router-dom';
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -1050,11 +1053,11 @@ const MasterDashboard: React.FC = () => {
 
         {/* Footer info */}
         <div className="pt-2 text-center text-xs text-slate-400">
-          DigiInk CRM Enterprise &bull; Production Analytics &bull; Real-time Database Synced
+          CRM Workspace &bull; Production Analytics &bull; Real-time Database Synced
         </div>
       </div>
     </CrmLayout>
   );
 };
 
-export default MasterDashboard;
+export default function Dashboard(){const user=useAuthStore(state=>state.user);if(can(user,'leads.view'))return <MasterDashboard/>;return <CrmLayout><section className="bg-white rounded-xl border p-6 mt-4"><h1 className="text-2xl font-bold">Welcome, {user?.name}</h1><p className="text-slate-500 mt-2">Your workspace shows the tools enabled for your role.</p><div className="flex flex-wrap gap-4 mt-6">{can(user,'quotations.view')&&<Link to="/quotations" className="text-blue-700">Quotations</Link>}{can(user,'invoices.view')&&<Link to="/invoices" className="text-blue-700">Invoices</Link>}{can(user,'reports.view')&&<Link to="/work-report" className="text-blue-700">Work report</Link>}<Link to="/profile" className="text-blue-700">My profile</Link></div></section></CrmLayout>;}

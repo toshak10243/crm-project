@@ -1,3 +1,5 @@
+import {CORE_ROLES,resolveRole} from '../../common/security/role-permissions';
+import {IntegrationsService} from '../integrations/integrations.service';
 import * as crypto from 'crypto';
     // Admin ki team management -- users create, update, delete, password reset
 // Sirf Admin aur Manager access kar sakte hain
@@ -9,7 +11,6 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
-import { MailService } from '../../common/services/mail.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import * as bcrypt from 'bcrypt';
@@ -17,7 +18,7 @@ import { Pool } from 'pg';
 
 @Injectable()
 export class UsersService {
-  constructor(private mailService: MailService) {}
+  constructor(private integrations:IntegrationsService) {}
 
   // Temporary pool banao
   private createPool(dbName: string): Pool {
@@ -31,12 +32,22 @@ export class UsersService {
     });
   }
 
-  private async validateManager(pool:Pool,managerId:string|undefined,role:string,id?:string){
+  private async validateManager(pool:Pick<Pool,'query'>,managerId:string|undefined,role:string,id?:string){
     if(!managerId)return;
-    if(['manager','admin','extra_admin'].includes(role)||managerId===id)throw new ForbiddenException('Only sales users can report to a manager');
-    const manager=await pool.query("SELECT id FROM users WHERE id=$1 AND role='manager' AND is_active=true",[managerId]);
+    if((await resolveRole(pool as Pool,role)).scope==='team'||managerId===id)throw new ForbiddenException('Only sales users can report to a manager');
+    const manager=await pool.query("SELECT u.id FROM users u LEFT JOIN crm_roles r ON r.id=u.role WHERE u.id=$1 AND (u.role='manager' OR r.scope='team') AND u.is_active=true",[managerId]);
     if(!manager.rowCount)throw new ForbiddenException('Select an active manager');
   }
+  private async validateRole(pool:Pick<Pool,'query'>,role:string){if(!CORE_ROLES.includes(role)&&!(await pool.query('SELECT id FROM crm_roles WHERE id=$1',[role])).rowCount)throw new BadRequestException('Select an existing role');}
+  private async queueWelcome(pool:Pick<Pool,'query'>,user:any,password:string,companySlug:string,event='created'){
+    const credential=(await pool.query('SELECT password_hash FROM users WHERE id=$1',[user.id])).rows[0];
+    await pool.query("UPDATE account_mail_outbox SET status='cancelled',payload=NULL WHERE user_id=$1 AND status IN ('pending','needs_review')",[user.id]);
+    const payload=this.integrations.encrypt(JSON.stringify({credentialHash:crypto.createHash('sha256').update(credential.password_hash).digest('hex'),name:user.name,password,loginUrl:(process.env.FRONTEND_URL || 'http://localhost:5173')+'/login',companySlug}));
+    await pool.query('INSERT INTO account_mail_outbox(user_id,recipient,payload) VALUES($1,$2,$3)',[user.id,user.email,payload]);
+    await pool.query(`INSERT INTO crm_notifications(user_id,event_key,title,body,email_status) SELECT id,$1,'Team account updated',$2,'pending' FROM users WHERE is_active=true AND role IN ('admin','extra_admin') ON CONFLICT DO NOTHING`,[event+':'+user.id+':'+crypto.randomUUID(),user.name+' ('+user.email+'): '+event]);
+    await pool.query("INSERT INTO crm_notifications(user_id,event_key,title,body,email_status) VALUES($1,$2,'Welcome to your workspace','Change your temporary password before continuing.','not_required') ON CONFLICT DO NOTHING",[user.id,'welcome:'+user.id]);
+  }
+  private async preserveOwner(pool:Pick<Pool,'query'>,id:string){const target=(await pool.query('SELECT role,is_active FROM users WHERE id=$1',[id])).rows[0];if(target?.is_active&&['admin','extra_admin'].includes(target.role)&&!(await pool.query("SELECT id FROM users WHERE id<>$1 AND is_active=true AND role IN ('admin','extra_admin') LIMIT 1",[id])).rowCount)throw new ForbiddenException('At least one active administrator must remain');}
   // Saare users list karo -- pagination ke saath
   async getAllUsers(
     dbName: string,
@@ -62,7 +73,10 @@ export class UsersService {
         paramCount++;
       }
 
-      if (role) {
+      if(role==='administrators'){conditions.push("role IN ('admin','extra_admin')");}
+      else if(role==='team'){conditions.push("role NOT IN ('admin','extra_admin')");}
+      else if(role==='supervisors'){conditions.push("(role='manager' OR role IN (SELECT id FROM crm_roles WHERE scope='team'))");}
+      else if (role) {
         conditions.push(`role = $${paramCount}`);
         params.push(role);
         paramCount++;
@@ -86,7 +100,8 @@ export class UsersService {
       const usersResult = await pool.query(
         `SELECT id, name, email, phone, username, role, 
                 department_id, branch_id, manager_id, is_active, avatar_url,
-                last_login_at, created_at
+                last_login_at, created_at,
+                (SELECT status FROM account_mail_outbox m WHERE m.user_id=users.id ORDER BY m.created_at DESC LIMIT 1) AS email_status
          FROM users 
          WHERE ${whereClause}
          ORDER BY created_at DESC
@@ -140,7 +155,8 @@ export class UsersService {
     createdBy: string,
     companySlug: string,
   ) {
-    const pool = this.createPool(dbName);
+    const parent = this.createPool(dbName);
+    const pool=await parent.connect();
 
     try {
       // Email already exist karta hai check karo
@@ -161,13 +177,15 @@ export class UsersService {
       const tempPassword = dto.password || this.generateTempPassword();
       const passwordHash = await bcrypt.hash(tempPassword, 12);
 
-      await this.validateManager(pool,dto.managerId,dto.role || 'agent');
+      await this.validateManager(pool,dto.managerId,dto.role || 'sales_executive');
+      await this.validateRole(pool,dto.role || 'sales_executive');
+      await pool.query('BEGIN');
       // User insert karo
       const result = await pool.query(
         `INSERT INTO users 
          (name, email, phone, username, password_hash, role, department_id, 
-          must_change_password, created_by, manager_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $9)
+          must_change_password, created_by, manager_id, branch_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $9,$10)
          RETURNING id, name, email, phone, username, role, is_active, created_at`,
         [
           dto.name,
@@ -175,26 +193,19 @@ export class UsersService {
           dto.phone || null,
           dto.username || null,
           passwordHash,
-          dto.role || 'agent',
+          dto.role || 'sales_executive',
           dto.departmentId || null,
           createdBy,
           dto.managerId || null,
+          dto.branchId || null,
         ],
       );
 
-      // Welcome email bhejo
-      const loginUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/login`;
-      await this.mailService.sendAdminWelcomeEmail(
-        dto.email,
-        dto.name,
-        companySlug,
-        tempPassword,
-        loginUrl,
-      );
-
-      return {...result.rows[0],temporary_password: dto.password ? undefined : tempPassword};
-    } finally {
-      await pool.end();
+      await this.queueWelcome(pool,result.rows[0],tempPassword,companySlug);
+      await pool.query('COMMIT');
+      return {...result.rows[0],temporary_password: dto.password ? undefined : tempPassword,email_status:'queued'};
+    } catch(error){await pool.query('ROLLBACK');throw error;} finally {
+      pool.release();await parent.end();
     }
   }
 
@@ -206,7 +217,8 @@ export class UsersService {
     currentUserId: string,
     currentUserRole: string,
   ) {
-    const pool = this.createPool(dbName);
+    const parent=this.createPool(dbName);const pool=await parent.connect();
+    await pool.query('BEGIN');
 
     try {
       // User exist karta hai check karo
@@ -220,6 +232,8 @@ export class UsersService {
       }
 
       const targetUser = existing.rows[0];
+      if(dto.isActive===false || (dto.role && !['admin','extra_admin'].includes(dto.role)))await this.preserveOwner(pool,userId);
+      if(dto.role)await this.validateRole(pool,dto.role);
 
       // Manager sirf agent ko update kar sakta hai
       if (
@@ -279,6 +293,7 @@ export class UsersService {
       }
 
       if (dto.password) {
+        updates.push('must_change_password = true');
         const newHash = await bcrypt.hash(dto.password, 10);
         updates.push(`password_hash = $${paramCount}`);
         params.push(newHash);
@@ -297,7 +312,8 @@ export class UsersService {
       }
 
       if (updates.length === 0) {
-        return existing.rows[0];
+        await pool.query('COMMIT');
+        const {id,name,email,role,is_active}=existing.rows[0];return {id,name,email,role,is_active};
       }
 
       updates.push(`updated_at = NOW()`);
@@ -311,9 +327,11 @@ export class UsersService {
         params,
       );
 
-      return result.rows[0];
-    } finally {
-      await pool.end();
+      if(dto.password)await this.queueWelcome(pool,result.rows[0],dto.password,'','password reset');
+      await pool.query('COMMIT');
+      return {...result.rows[0],email_status:dto.password?'queued':undefined};
+    } catch(error){await pool.query('ROLLBACK');throw error;} finally {
+      pool.release();await parent.end();
     }
   }
 
@@ -322,6 +340,7 @@ export class UsersService {
   async deleteUser(dbName: string, userId: string) {
     const pool = this.createPool(dbName);
     try {
+      await this.preserveOwner(pool,userId);
       const res = await pool.query('DELETE FROM users WHERE id = $1 RETURNING id, name, email', [userId]);
       if (res.rows.length === 0) {
         throw new NotFoundException('User not found');
@@ -359,6 +378,7 @@ export class UsersService {
     const pool = this.createPool(dbName);
 
     try {
+      await this.preserveOwner(pool,userId);
       const result = await pool.query(
         `UPDATE users SET is_active = false, updated_at = NOW()
          WHERE id = $1
@@ -414,14 +434,9 @@ export class UsersService {
         [passwordHash, userId],
       );
 
-      // Email bhejo
-      await this.mailService.sendPasswordResetEmail(
-        user.email,
-        user.name,
-        tempPassword,
-      );
+      await this.queueWelcome(pool,user,tempPassword,'','password reset');
+      return {message:'Password reset. Temporary password email queued.',temporary_password:tempPassword,email_status:'queued'};
 
-      return { message: `Password reset successfully. Email sent to ${user.email}` };
     } finally {
       await pool.end();
     }

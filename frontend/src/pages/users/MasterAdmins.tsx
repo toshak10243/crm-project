@@ -10,6 +10,7 @@ interface ExtraAdminItem {
   email: string;
   phone?: string;
   role: string;
+  email_status?: string;
   created_at?: string;
 }
 
@@ -26,6 +27,7 @@ const MasterAdminsPage: React.FC = () => {
   const [activeAdmin, setActiveAdmin] = useState<ExtraAdminItem | null>(null);
 
   // Form Fields matching screenshot 2
+  const [formRole,setFormRole]=useState('extra_admin');
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formPhone, setFormPhone] = useState('');
@@ -36,12 +38,13 @@ const MasterAdminsPage: React.FC = () => {
 
   // 1. Fetch Extra Admins dynamically from DB
   const { data: usersData, isLoading } = useQuery({
+    refetchInterval:30000,
     queryKey: ['extra-admins', page, search],
     queryFn: async () => {
       const params: any = {
         page,
         limit: rowsPerPage,
-        role: 'extra_admin',
+        role: 'administrators',
       };
       if (search.trim()) params.search = search.trim();
       const res = await api.get('/users', { params });
@@ -55,12 +58,13 @@ const MasterAdminsPage: React.FC = () => {
   // Helper alert auto-dismiss
   const triggerAlert = (text: string, type: 'success' | 'error' = 'success') => {
     setAlertMessage({ text, type });
-    setTimeout(() => setAlertMessage(null), 4000);
+    if(!text.includes('One-time temporary password'))setTimeout(() => setAlertMessage(null), 4000);
   };
 
   // Open Add Modal
   const handleOpenAdd = () => {
     setActiveAdmin(null);
+    setFormRole('extra_admin');
     setFormName('');
     setFormEmail('');
     setFormPhone('');
@@ -70,7 +74,7 @@ const MasterAdminsPage: React.FC = () => {
 
   // Open Edit Modal
   const handleOpenEdit = (admin: ExtraAdminItem) => {
-    setActiveAdmin(admin);
+    setActiveAdmin(admin);setFormRole(admin.role);
     setFormName(admin.name || '');
     setFormEmail(admin.email || '');
     setFormPhone(admin.phone || '');
@@ -89,9 +93,9 @@ const MasterAdminsPage: React.FC = () => {
     mutationFn: async (payload: any) => {
       return await api.post('/users', payload);
     },
-    onSuccess: () => {
+    onSuccess: response => {
       queryClient.invalidateQueries({ queryKey: ['extra-admins'] });
-      triggerAlert('Extra Admin added successfully!');
+      triggerAlert(response.data.data?.temporary_password ? `Email queued. One-time temporary password: ${response.data.data.temporary_password}` : 'Administrator created. Temporary password email queued.');
       handleCloseModal();
     },
     onError: (err: any) => {
@@ -99,7 +103,7 @@ const MasterAdminsPage: React.FC = () => {
     },
   });
 
-  // 3. Update Extra Admin Mutation
+  // 3. Update administrator Mutation
   const updateMutation = useMutation({
     mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
       return await api.patch(`/users/${id}`, payload);
@@ -114,7 +118,7 @@ const MasterAdminsPage: React.FC = () => {
     },
   });
 
-  // 4. Delete Extra Admin Mutation
+  // 4. Delete administrator Mutation
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
       return await api.delete(`/users/${id}`);
@@ -146,15 +150,15 @@ const MasterAdminsPage: React.FC = () => {
         name: formName.trim(),
         email: formEmail.trim(),
         phone: formPhone.trim() || undefined,
-        role: 'extra_admin',
-        password: formPassword.trim() || 'Admin@12345',
+        role: formRole,
+        password: formPassword.trim() || undefined,
       });
     } else if (modalMode === 'edit' && activeAdmin) {
       const payload: any = {
         name: formName.trim(),
         email: formEmail.trim(),
         phone: formPhone.trim() || undefined,
-        role: 'extra_admin',
+        role: 'administrators',
       };
       if (formPassword.trim()) {
         payload.password = formPassword.trim();
@@ -208,13 +212,13 @@ const MasterAdminsPage: React.FC = () => {
               className="inline-flex items-center justify-center gap-1.5 px-5 py-2 text-sm font-semibold text-white bg-[#003884] hover:bg-[#002860] active:scale-98 transition rounded shadow-2xs cursor-pointer whitespace-nowrap"
             >
               <span>+</span>
-              <span>Add Extra Admin</span>
+              <span>Add administrator</span>
             </button>
           </div>
 
           {/* Section Heading & Total Count */}
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-bold text-slate-900 tracking-tight">Extra Admins List</h2>
+            <h2 className="text-xl font-bold text-slate-900 tracking-tight">Administrators</h2>
             <div className="text-sm font-medium text-slate-600">
               Total : <span className="font-bold text-slate-900">{totalRecords}</span>
             </div>
@@ -237,13 +241,13 @@ const MasterAdminsPage: React.FC = () => {
                     <tr>
                       <td colSpan={4} className="py-12 text-center text-slate-400">
                         <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-slate-200 border-t-[#003884]" />
-                        <div className="mt-2 text-xs">Loading extra admins...</div>
+                        <div className="mt-2 text-xs">Loading administrators...</div>
                       </td>
                     </tr>
                   ) : adminsList.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="py-12 text-center text-slate-400 text-sm">
-                        No extra admins found
+                        No administrators found
                       </td>
                     </tr>
                   ) : (
@@ -253,10 +257,10 @@ const MasterAdminsPage: React.FC = () => {
                         className="hover:bg-slate-50/80 transition-colors duration-150 text-slate-700"
                       >
                         <td className="py-3.5 px-6 font-medium text-slate-900 whitespace-nowrap">
-                          {item.name}
+                          {item.name}<span className="block text-xs text-slate-400 mt-1">{item.role==='admin'?'Admin':'Extra Admin'}</span>
                         </td>
                         <td className="py-3.5 px-6 text-slate-600 whitespace-nowrap">
-                          {item.email}
+                          {item.email}{item.email_status&&<small className="block mt-1 text-[10px] text-slate-400">Password email: {item.email_status}</small>}
                         </td>
                         <td className="py-3.5 px-6 text-slate-600 whitespace-nowrap">
                           {item.phone || '-'}
@@ -266,7 +270,7 @@ const MasterAdminsPage: React.FC = () => {
                             {/* Edit Button - Green Pen */}
                             <button
                               onClick={() => handleOpenEdit(item)}
-                              title="Edit Extra Admin"
+                              title="Edit administrator"
                               className="p-1 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 rounded transition cursor-pointer"
                             >
                               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -277,7 +281,7 @@ const MasterAdminsPage: React.FC = () => {
                             {/* Delete Button - Red Trash */}
                             <button
                               onClick={() => handleDelete(item.id, item.name)}
-                              title="Delete Extra Admin"
+                              title="Delete administrator"
                               className="p-1 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded transition cursor-pointer"
                             >
                               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -295,7 +299,7 @@ const MasterAdminsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Modal: Add / Update Extra Admin */}
+        {/* Modal: Add / Update administrator */}
         {modalMode &&
           createPortal(
             <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-2xs flex items-center justify-center p-4">
@@ -306,7 +310,7 @@ const MasterAdminsPage: React.FC = () => {
                 {/* Modal Dark Blue Header matching screenshot */}
                 <div className="bg-[#003884] px-6 py-4 flex items-center justify-between">
                   <h3 className="text-base font-semibold text-white">
-                    {modalMode === 'add' ? 'Add Extra Admin' : 'Update Extra Admin'}
+                    {modalMode === 'add' ? 'Add administrator' : 'Update administrator'}
                   </h3>
                   <button
                     onClick={handleCloseModal}
@@ -320,7 +324,8 @@ const MasterAdminsPage: React.FC = () => {
                 </div>
 
                 {/* Modal Form Body */}
-                <form onSubmit={handleSubmit} className="p-6 space-y-4">
+                <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[70dvh] overflow-y-auto">
+                  <label className="block text-xs font-semibold">Administrator role<select value={formRole} onChange={e=>setFormRole(e.target.value)} className="block w-full border rounded-lg p-2.5 mt-1"><option value="admin">Admin</option><option value="extra_admin">Extra Admin</option></select></label>
                   {/* Name */}
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">

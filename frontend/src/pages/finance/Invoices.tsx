@@ -1,3 +1,4 @@
+import {can} from '../../lib/permissions';
 import DocumentAssignment from '../../components/finance/DocumentAssignment';
 import {useAuthStore} from '../../store/auth.store';
 import BusinessDocument from '../../components/finance/BusinessDocument';
@@ -54,7 +55,7 @@ interface Invoice {
 }
 
 const InvoicesPage: React.FC = () => {
-  const owner=useAuthStore(state=>['admin','extra_admin'].includes(state.user?.role || ''));
+  const roleUser=useAuthStore(state=>state.user);const owner=can(roleUser,'invoices.delete');
   const queryClient = useQueryClient();
   const paymentKey = useRef(crypto.randomUUID());
   const { data: documentCompany } = useQuery({queryKey:['settings-about-company'],queryFn:async()=>(await api.get('/settings/about-company')).data.data});
@@ -135,6 +136,7 @@ const InvoicesPage: React.FC = () => {
 
   // 2. Fetch Leads for Dropdown
   const { data: leadsData } = useQuery({
+    enabled:can(roleUser,'leads.view'),
     queryKey: ['finance-leads-dropdown-inv'],
     queryFn: async () => {
       const res = await api.get('/leads?limit=100');
@@ -404,7 +406,7 @@ const InvoicesPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
-            <button
+            {can(roleUser,'invoices.create') && <button
               onClick={() => {
                 resetForm();
                 setShowCreateModal(true);
@@ -415,7 +417,7 @@ const InvoicesPage: React.FC = () => {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
               </svg>
               <span>Create New Invoice</span>
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -579,7 +581,7 @@ const InvoicesPage: React.FC = () => {
                           </button>
 
                           {/* Record Payment */}
-                          {inv.status !== 'paid' && (
+                          {inv.status !== 'paid' && can(roleUser,'invoices.payment') && (
                             <button
                               type="button"
                               onClick={() => {
@@ -632,7 +634,7 @@ const InvoicesPage: React.FC = () => {
                 <div>
                   <h3 className="text-base font-black text-slate-900">Create Official Tax Invoice</h3>
                   <p className="text-xs text-slate-500">
-                    Generate GST invoice with DigiInk Solutions branding, payment terms, and client details
+                    Generate GST invoice with your company branding, payment terms, and client details
                   </p>
                 </div>
                 <button

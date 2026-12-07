@@ -1,3 +1,4 @@
+import {permitted} from '../../common/security/role-permissions';
 import { assertAssignment,isOwner,TenantUser } from '../../common/security/access-policy';
 import { ForbiddenException,NotFoundException } from '@nestjs/common';
 import {
@@ -33,7 +34,7 @@ export class FinanceController {
   @Patch(':kind/:id/assign') @UseGuards(JwtGuard)
   async assign(@CurrentDb()pool:Pool,@CurrentUser()user:TenantUser,@Param('kind')kind:string,@Param('id')id:string,@Body('assigned_to')target:string){
     if(!['quotations','invoices'].includes(kind))throw new NotFoundException();
-    if(!isOwner(user)&&user.role!=='manager')throw new ForbiddenException('Only administrators and managers can reassign documents');
+    if(!permitted(user,kind+'.assign'))throw new ForbiddenException('Only administrators and managers can reassign documents');
     await this.access(pool,kind as 'quotations'|'invoices',id,user);await assertAssignment(pool,user,target);
     await pool.query(`UPDATE ${kind} SET assigned_to=$1,updated_at=NOW() WHERE id=$2`,[target,id]);return {success:true};
   }
@@ -142,7 +143,7 @@ export class FinanceController {
   @Delete('quotations/:id')
   @UseGuards(JwtGuard)
   async deleteQuotation(@CurrentDb() pool: Pool, @Param('id') id: string, @CurrentUser()user:TenantUser) {
-    if(!isOwner(user))throw new ForbiddenException('Only administrators can delete documents');
+    if(!permitted(user,'quotations.delete'))throw new ForbiddenException('Document deletion is not permitted');
     await this.access(pool,'quotations',id,user);
     const result = await this.financeService.deleteQuotation(pool, id);
     return { success: true, data: result };
@@ -220,7 +221,7 @@ export class FinanceController {
   @Delete('invoices/:id')
   @UseGuards(JwtGuard)
   async deleteInvoice(@CurrentDb() pool: Pool, @Param('id') id: string, @CurrentUser()user:TenantUser) {
-    if(!isOwner(user))throw new ForbiddenException('Only administrators can delete documents');
+    if(!permitted(user,'invoices.delete'))throw new ForbiddenException('Document deletion is not permitted');
     await this.access(pool,'invoices',id,user);
     const result = await this.financeService.deleteInvoice(pool, id);
     return { success: true, data: result };

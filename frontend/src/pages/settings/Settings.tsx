@@ -455,7 +455,7 @@ const SettingsPage: React.FC = () => {
                           type="text"
                           value={companyForm.companyName}
                           onChange={(e) => setCompanyForm({ ...companyForm, companyName: e.target.value })}
-                          placeholder="e.g. DigiInk Solutions Pvt Ltd"
+                          placeholder="e.g. Your company name"
                           className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:border-[#003884]"
                         />
                       </div>
@@ -465,7 +465,7 @@ const SettingsPage: React.FC = () => {
                           type="text"
                           value={companyForm.brandName}
                           onChange={(e) => setCompanyForm({ ...companyForm, brandName: e.target.value })}
-                          placeholder="e.g. DigiInk CRM"
+                          placeholder="e.g. Your CRM brand"
                           className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:border-[#003884]"
                         />
                       </div>
@@ -1126,11 +1126,7 @@ const SettingsPage: React.FC = () => {
                       <tr key={src.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3.5 px-6 font-semibold text-slate-900">
                           {src.name}
-                          {src.name === 'Toshak Sharma' && (
-                            <span className="ml-2 px-2 py-0.5 text-[10px] bg-blue-100 text-blue-700 font-bold rounded">
-                              Dynamic
-                            </span>
-                          )}
+
                         </td>
                         <td className="py-3.5 px-6 text-slate-600 text-xs">
                           {src.assigned_manager_name || '-'}
@@ -1426,7 +1422,7 @@ const SettingsPage: React.FC = () => {
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">Title</label>
                     <input
                       type="text"
-                      placeholder="e.g. Surat, Toshak Sharma, Walk In"
+                      placeholder="Enter a lead source"
                       value={sourceName}
                       onChange={(e) => setSourceName(e.target.value)}
                       required
