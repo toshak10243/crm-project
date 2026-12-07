@@ -68,3 +68,8 @@ export const useAuthStore = create<AuthState>()(
     },
   ),
 );
+
+// Keep rotated tokens (and explicit sign-outs) consistent across browser tabs.
+window.addEventListener('storage', (event) => {
+  if (event.key === 'crm-auth' || event.key === null) void useAuthStore.persist.rehydrate();
+});
