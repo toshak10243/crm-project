@@ -1,3 +1,4 @@
+import {queueDocumentMail} from './document-mail';
 import { amount, calculateDocument, roundMoney } from './money';
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { Pool } from 'pg';
@@ -204,7 +205,9 @@ export class FinanceService {
     const template = this.documentTemplate(data.document_template);
     return this.transaction(pool, async connection => {
       const result = await this.createQuotationInTransaction(connection,userId,data);
-      return (await connection.query('UPDATE quotations SET assigned_to=$1,document_template=$2 WHERE id=$3 RETURNING *',[data.assigned_to || null,template,result.id])).rows[0];
+      const saved=(await connection.query('UPDATE quotations SET assigned_to=$1,document_template=$2 WHERE id=$3 RETURNING *',[data.assigned_to || null,template,result.id])).rows[0];
+      if(data.send_email===true)saved.email_status=(await queueDocumentMail(connection,'quotations',saved,'created:'+saved.id)).status;
+      return saved;
     });
   }
 
@@ -306,6 +309,13 @@ export class FinanceService {
 
   // 4. Update Quotation
   async updateQuotation(pool: Pool, id: string, data: Partial<any>) {
+    return this.transaction(pool,async connection=>{
+      const saved=await this.updateQuotationInTransaction(connection,id,data);
+      if(data.send_email===true)saved.email_status=(await queueDocumentMail(connection,'quotations',saved,'updated:'+id+':'+new Date(saved.updated_at).toISOString())).status;
+      return saved;
+    });
+  }
+  private async updateQuotationInTransaction(pool: Pool, id: string, data: Partial<any>) {
     const existing = await this.getQuotationById(pool, id);
     const template = this.documentTemplate(data.document_template ?? existing.document_template);
 
@@ -568,6 +578,8 @@ export class FinanceService {
 
     await pool.query('UPDATE invoices SET assigned_to=$1,document_template=$3,document_details=$4 WHERE id=$2',[quote.assigned_to || null,invRes.rows[0].id,quote.document_template || 'classic',JSON.stringify({reference_no:quote.quote_number,terms_of_payment:quote.payment_method || ''})]);
     await pool.query('UPDATE invoices SET seller_snapshot=$1,client_gstin=$2,place_of_supply=$3,gst_type=$4,gst_rate=$5,terms=$6 WHERE id=$7', [JSON.stringify(quote.seller_snapshot || await this.seller(pool)),quote.client_gstin,quote.place_of_supply,quote.gst_type,quote.gst_rate,quote.terms,invRes.rows[0].id]);
+    const issued=(await pool.query('SELECT * FROM invoices WHERE id=$1',[invRes.rows[0].id])).rows[0];
+    if(issued.client_email)await queueDocumentMail(pool,'invoices',issued,'created:'+issued.id);
     // Mark quotation status as converted
     await pool.query(
       `UPDATE quotations SET status = 'converted', updated_at = NOW() WHERE id = $1`,
@@ -701,7 +713,9 @@ export class FinanceService {
     const details = this.invoiceDetails(data.document_details);
     return this.transaction(pool, async connection => {
       const result = await this.createInvoiceInTransaction(connection,userId,data);
-      return (await connection.query('UPDATE invoices SET assigned_to=$1,document_template=$2,document_details=$3 WHERE id=$4 RETURNING *',[data.assigned_to || null,template,JSON.stringify(details),result.id])).rows[0];
+      const saved=(await connection.query('UPDATE invoices SET assigned_to=$1,document_template=$2,document_details=$3 WHERE id=$4 RETURNING *',[data.assigned_to || null,template,JSON.stringify(details),result.id])).rows[0];
+      if(data.send_email===true)saved.email_status=(await queueDocumentMail(connection,'invoices',saved,'created:'+saved.id)).status;
+      return saved;
     });
   }
 

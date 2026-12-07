@@ -1,9 +1,11 @@
+import {useSearchParams} from 'react-router-dom';
+import {leadBilling,type BillingLead} from '../../lib/lead-billing';
 import DocumentTemplatePicker, {type DocumentTemplate} from '../../components/finance/DocumentTemplatePicker';
 import {can} from '../../lib/permissions';
 import DocumentAssignment from '../../components/finance/DocumentAssignment';
 import {useAuthStore} from '../../store/auth.store';
 import BusinessDocument from '../../components/finance/BusinessDocument';
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
@@ -60,6 +62,12 @@ interface Invoice {
 const InvoicesPage: React.FC = () => {
   const roleUser=useAuthStore(state=>state.user);const owner=can(roleUser,'invoices.delete');
   const queryClient = useQueryClient();
+  const [params,setParams]=useSearchParams();
+  const contextId=params.get('leadId') || '';
+  const consumedLead=useRef('');
+  const [leadSearch,setLeadSearch]=useState('');
+  const [sendEmail,setSendEmail]=useState(true);
+  const {data:contextLead}=useQuery<BillingLead>({queryKey:['finance-context-lead',contextId],enabled:!!contextId&&can(roleUser,'leads.view'),queryFn:async()=>(await api.get('/leads/'+contextId)).data.data});
   const paymentKey = useRef(crypto.randomUUID());
   const { data: documentCompany } = useQuery({queryKey:['settings-about-company'],queryFn:async()=>(await api.get('/settings/about-company')).data.data});
 
@@ -143,26 +151,35 @@ const InvoicesPage: React.FC = () => {
   // 2. Fetch Leads for Dropdown
   const { data: leadsData } = useQuery({
     enabled:can(roleUser,'leads.view'),
-    queryKey: ['finance-leads-dropdown-inv'],
+    queryKey: ['finance-leads-dropdown',leadSearch],
     queryFn: async () => {
-      const res = await api.get('/leads?limit=100');
+      const res = await api.get('/leads?limit=100&search='+encodeURIComponent(leadSearch));
       return res.data?.data?.records || res.data?.data?.leads || [];
     },
     staleTime: 60 * 1000,
   });
 
-  const leadsList = leadsData || [];
+  const leadsList:BillingLead[] = contextLead && !(leadsData || []).some((lead:BillingLead)=>lead.id===contextLead.id) ? [contextLead,...(leadsData || [])] : (leadsData || []);
 
   const handleSelectLead = (leadId: string) => {
     setSelectedLeadId(leadId);
     const lead = leadsList.find((l: any) => l.id === leadId);
     if (lead) {
-      setFormClientName(lead.name || '');
-      setFormClientEmail(lead.email || '');
-      setFormClientPhone(lead.phone || '');
-      setFormClientAddress(lead.address || (lead.city ? `${lead.city}, India` : ''));
+      const billing=leadBilling(lead);
+      setFormClientName(billing.name);setFormClientEmail(billing.email);setFormClientPhone(billing.phone);setFormClientAddress(billing.address);
+      setClientGstin(billing.gstin);setSupply(billing.state || documentCompany?.state || '');
+      setParticulars(current=>({...current,client_state:billing.state}));
     }
   };
+
+  useEffect(()=>{
+    if(!contextLead || consumedLead.current===contextLead.id)return;
+    consumedLead.current=contextLead.id;
+    const billing=leadBilling(contextLead);
+    setSelectedLeadId(contextLead.id);setFormClientName(billing.name);setFormClientEmail(billing.email);setFormClientPhone(billing.phone);setFormClientAddress(billing.address);
+    setClientGstin(billing.gstin);setSupply(billing.state);setParticulars(current=>({...current,client_state:billing.state}));setShowCreateModal(true);
+    setParams(current=>{const next=new URLSearchParams(current);next.delete('leadId');return next;},{replace:true});
+  },[contextLead,setParams]);
 
   const handleItemChange = (index: number, field: keyof LineItem, value: any) => {
     const updated = [...formItems];
@@ -206,6 +223,7 @@ const InvoicesPage: React.FC = () => {
 
   // Reset Create Form
   const resetForm = () => {
+    setSendEmail(true);
     setDocumentTemplate('classic');
     setParticulars({invoice_date:new Date().toISOString().slice(0,10)});
     setInvoiceTerms('');
@@ -249,6 +267,7 @@ const InvoicesPage: React.FC = () => {
         client_address: formClientAddress.trim() || undefined,
         client_gstin: clientGstin.toUpperCase() || undefined,
         place_of_supply: supply || documentCompany?.state || undefined,
+        send_email: sendEmail && !!formClientEmail.trim(),
         document_template: documentTemplate,
         document_details: particulars,
         terms: invoiceTerms,
@@ -271,14 +290,7 @@ const InvoicesPage: React.FC = () => {
       Swal.fire({
         icon: 'success',
         title: 'Invoice Generated!',
-        html: `
-          <div style="font-size: 13px; color: #475569; text-align: left; padding: 6px;">
-            <p><strong>Invoice No:</strong> ${inv?.invoice_number}</p>
-            <p><strong>Client:</strong> ${inv?.client_name}</p>
-            <p><strong>Total:</strong> ₹${Number(inv?.total_amount).toLocaleString('en-IN')}</p>
-            <p><strong>Status:</strong> <span style="text-transform: uppercase; font-weight: bold;">${inv?.status}</span></p>
-          </div>
-        `,
+        text: `${inv?.invoice_number} | ${inv?.client_name} | INR ${Number(inv?.total_amount).toLocaleString('en-IN')}. Email: ${sendEmail && formClientEmail.trim() ? 'Queued for workspace delivery' : 'Not requested; add a client email to send'}`,
         confirmButtonColor: '#003884',
       });
     },
@@ -658,12 +670,31 @@ const InvoicesPage: React.FC = () => {
                 </button>
               </div>
 
+              <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={sendEmail} onChange={event=>setSendEmail(event.target.checked)}/><span>Email the client after saving (uses the editable client email).<small className="block text-slate-500">Requires workspace SMTP. The email contains a link to view, print or save the selected template as PDF.</small></span></label>
+              <DocumentTemplatePicker value={documentTemplate} onChange={setDocumentTemplate}/>
+              <section className="rounded-xl border border-slate-200 p-4 space-y-3">
+                <h4 className="text-sm font-bold text-slate-800">Invoice information & delivery</h4>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{[
+                  ['invoice_date','Invoice date'],['reference_no','Reference number'],['buyer_order_no','Buyer order number'],['delivery_note','Delivery note'],['dispatch_doc_no','Dispatch document number'],['dispatched_through','Dispatched through'],['terms_of_payment','Terms of payment'],['other_references','Other references'],['destination','Destination'],['terms_of_delivery','Terms of delivery'],['client_state','Client state']
+                ].map(([key,label])=><label key={key} className="text-xs font-semibold text-slate-600">{label}<input type={key==='invoice_date'?'date':'text'} maxLength={500} value={particulars[key] || ''} onChange={event=>setParticulars({...particulars,[key]:event.target.value})} className="mt-1 block w-full rounded-lg border border-slate-200 p-2.5 font-normal"/></label>)}</div>
+                <label className="block text-xs font-semibold text-slate-600">Terms & conditions<textarea value={invoiceTerms} onChange={event=>setInvoiceTerms(event.target.value)} rows={3} className="mt-1 block w-full rounded-lg border border-slate-200 p-2.5 font-normal"/></label>
+              </section>
+              <section className="rounded-xl border border-slate-200 p-4 space-y-3">
+                <h4 className="text-sm font-bold text-slate-800">Company & bank details</h4>
+                <p className="text-sm font-semibold">{documentCompany?.companyName || 'Complete your company details in Settings'}</p>
+                <p className="text-xs text-slate-500">{[documentCompany?.addressLine1,documentCompany?.city,documentCompany?.state].filter(Boolean).join(', ')}</p>
+                <p className="text-xs text-slate-500">{[documentCompany?.gstin && 'GSTIN: '+documentCompany.gstin,documentCompany?.email,documentCompany?.phone].filter(Boolean).join(' | ')}</p>
+                <p className="text-xs text-slate-500">{[documentCompany?.bankName,documentCompany?.accountHolderName,documentCompany?.accountNumber,documentCompany?.ifscCode].filter(Boolean).join(' | ')}</p>
+                <p className="text-xs text-slate-500">Company and bank details come from Settings and are saved with the issued invoice.</p>
+              </section>
+
               {/* Client Info */}
               <div className="space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">1. Client Details</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">Select from Leads (Optional)</label>
+<input aria-label="Search leads by name, email or phone" placeholder="Search leads by name, email or phone" value={leadSearch} onChange={event=>setLeadSearch(event.target.value)} className="mb-2 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"/>
                     <select
                       value={selectedLeadId}
                       onChange={(e) => handleSelectLead(e.target.value)}
@@ -730,22 +761,6 @@ const InvoicesPage: React.FC = () => {
                 <label className="text-xs font-semibold text-slate-600">GST treatment<select value={gstType} onChange={e=>setGstType(e.target.value)} className="mt-1 block w-full border border-slate-300 rounded-lg p-2.5 text-xs"><option value="cgst_sgst">CGST + SGST (intra-state)</option><option value="igst">IGST (inter-state)</option><option value="none">No GST</option></select></label>
               </div>
               {/* Invoice Specifics */}
-              <DocumentTemplatePicker value={documentTemplate} onChange={setDocumentTemplate}/>
-              <section className="rounded-xl border border-slate-200 p-4 space-y-3">
-                <h4 className="text-sm font-bold text-slate-800">Company & bank details</h4>
-                <p className="text-sm font-semibold">{documentCompany?.companyName || 'Complete your company details in Settings'}</p>
-                <p className="text-xs text-slate-500">{[documentCompany?.addressLine1,documentCompany?.city,documentCompany?.state].filter(Boolean).join(', ')}</p>
-                <p className="text-xs text-slate-500">{[documentCompany?.gstin && 'GSTIN: '+documentCompany.gstin,documentCompany?.email,documentCompany?.phone].filter(Boolean).join(' | ')}</p>
-                <p className="text-xs text-slate-500">{[documentCompany?.bankName,documentCompany?.accountHolderName,documentCompany?.accountNumber,documentCompany?.ifscCode].filter(Boolean).join(' | ')}</p>
-                <p className="text-xs text-slate-500">Company and bank details come from Settings and are saved with the issued invoice.</p>
-              </section>
-              <section className="rounded-xl border border-slate-200 p-4 space-y-3">
-                <h4 className="text-sm font-bold text-slate-800">Invoice information & delivery</h4>
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{[
-                  ['invoice_date','Invoice date'],['reference_no','Reference number'],['buyer_order_no','Buyer order number'],['delivery_note','Delivery note'],['dispatch_doc_no','Dispatch document number'],['dispatched_through','Dispatched through'],['terms_of_payment','Terms of payment'],['other_references','Other references'],['destination','Destination'],['terms_of_delivery','Terms of delivery'],['client_state','Client state']
-                ].map(([key,label])=><label key={key} className="text-xs font-semibold text-slate-600">{label}<input type={key==='invoice_date'?'date':'text'} maxLength={500} value={particulars[key] || ''} onChange={event=>setParticulars({...particulars,[key]:event.target.value})} className="mt-1 block w-full rounded-lg border border-slate-200 p-2.5 font-normal"/></label>)}</div>
-                <label className="block text-xs font-semibold text-slate-600">Terms & conditions<textarea value={invoiceTerms} onChange={event=>setInvoiceTerms(event.target.value)} rows={3} className="mt-1 block w-full rounded-lg border border-slate-200 p-2.5 font-normal"/></label>
-              </section>
               <div className="space-y-3 pt-2 border-t border-slate-100">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">2. Invoice Particulars</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1071,7 +1086,7 @@ const InvoicesPage: React.FC = () => {
         {/* ======================================================== */}
         {/* MODAL 3: PRINTABLE TAX INVOICE PREVIEW                    */}
         {/* ======================================================== */}
-        {viewingInvoice && createPortal(<div className="fixed inset-0 z-50 bg-slate-900/50 overflow-y-auto p-3 sm:p-8"><div className="mx-auto max-w-5xl"><div className="flex justify-end gap-2 mb-3"><button className="bg-white px-4 py-2 rounded-lg text-sm" onClick={()=>window.open(`/invoice/${viewingInvoice.public_token}`,'_blank','noopener,noreferrer')}>Open / Print PDF</button><button aria-label="Close invoice" className="bg-white px-4 py-2 rounded-lg text-sm" onClick={()=>setViewingInvoice(null)}>Close</button></div><BusinessDocument document={viewingInvoice} company={documentCompany}/></div></div>,document.body)}
+        {viewingInvoice && createPortal(<div className="fixed inset-0 z-50 bg-slate-900/50 overflow-y-auto p-3 sm:p-8"><div className="mx-auto max-w-5xl"><div className="flex justify-end gap-2 mb-3"><button className="bg-white px-4 py-2 rounded-lg text-sm" onClick={()=>window.open(`/invoice/${viewingInvoice.public_token}`,'_blank','noopener,noreferrer')}>Open / Print PDF</button>{can(roleUser,'invoices.create')&&<button className="bg-white px-4 py-2 rounded-lg text-sm" onClick={async()=>{try{const result=await api.post('/finance/invoices/'+viewingInvoice.id+'/email');await Swal.fire({text:result.data.data.status==='sent'?'Email already sent for this version.':'Email queued. Requires enabled workspace SMTP.',icon:'success'});}catch{await Swal.fire({text:'Could not queue email. Check the client email.',icon:'error'});}}}>Email client</button>}<button aria-label="Close invoice" className="bg-white px-4 py-2 rounded-lg text-sm" onClick={()=>setViewingInvoice(null)}>Close</button></div><BusinessDocument document={viewingInvoice} company={documentCompany}/></div></div>,document.body)}
       </div>
     </CrmLayout>
   );

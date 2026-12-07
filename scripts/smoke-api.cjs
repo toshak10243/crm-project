@@ -150,6 +150,10 @@ async function main(){
  await request('/notifications/'+notice.id+'/read',otherToken,{method:'PATCH'});
  const mismatch=jwt.sign({sub:owner,role:'admin',dbName:names[1],companySlug:'other',type:'access',version:0},accessSecret,{expiresIn:'15m'});
  assert.equal((await request('/leads',mismatch)).response.status,401);
+ assert.equal((await request('/finance/invoices/'+invoice.id+'/email',otherToken,{method:'POST',body:'{}'})).response.status,403);
+ assert.equal((await request('/finance/quotations/'+quote.id+'/email',agentToken,{method:'POST',body:'{}'})).response.status,403);
+ const shareA=await request('/finance/invoices/'+invoice.id+'/email',ownerToken,{method:'POST',body:'{}'});assert.equal(shareA.response.status,201);assert.equal(shareA.data.data.status,'pending');
+ const shareB=await request('/finance/invoices/'+invoice.id+'/email',ownerToken,{method:'POST',body:'{}'});assert.equal(shareA.data.data.id,shareB.data.data.id);
  console.log('PASS: two-company actual logins with matching user IDs/emails, header spoof rejection, bidirectional lead/document isolation, seller/logo settings, integration and inbox separation');
  const publicInvoice=await request('/finance/invoices/public/'+invoice.public_token);assert.equal(publicInvoice.response.status,200);assert.equal(publicInvoice.data.data.company.companyName,company.companyName);
  const publicQuote=await request('/finance/quotations/public/'+quote.public_token);assert.equal(publicQuote.response.status,200);

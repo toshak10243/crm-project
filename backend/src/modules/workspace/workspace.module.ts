@@ -1,3 +1,4 @@
+import {processDocumentMail} from '../finance/document-mail';
 import {permitted} from '../../common/security/role-permissions';
 import {isOwner} from '../../common/security/access-policy';
 import {ForbiddenException} from '@nestjs/common';
@@ -45,6 +46,7 @@ export class NotificationWorker {
   await pool.query("UPDATE account_mail_outbox SET status='needs_review' WHERE status='processing' AND locked_at<NOW()-INTERVAL '10 minutes'");
   const {transporter,from}=await this.integrations.smtp(pool);
   try{
+   await processDocumentMail(pool,transporter,from);
    for(let index=0;index<10;index++){
     const job=(await pool.query("UPDATE account_mail_outbox SET status='processing',locked_at=NOW(),attempts=attempts+1 WHERE id=(SELECT id FROM account_mail_outbox WHERE status='pending' AND available_at<=NOW() ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *")).rows[0];if(!job)break;
     try{const data=JSON.parse(this.integrations.decrypt(job.payload));const account=(await pool.query('SELECT email,password_hash FROM users WHERE id=$1 AND is_active=true',[job.user_id])).rows[0];if(!account||account.email!==job.recipient||createHash('sha256').update(account.password_hash).digest('hex')!==data.credentialHash){await pool.query("UPDATE account_mail_outbox SET status='cancelled',payload=NULL WHERE id=$1",[job.id]);continue;}const text=`Hello ${data.name}, your CRM temporary password is: ${data.password}. Sign in at ${data.loginUrl} and change your password before continuing.`;const sent=await transporter.sendMail({from,to:job.recipient,subject:'Your CRM temporary password',text,html:`<h2>Welcome to your CRM</h2><p>Hello ${escape(data.name)}</p><p>Temporary password: <strong>${escape(data.password)}</strong></p><p>Sign in: ${escape(data.loginUrl)}</p><p>Change this password before continuing.</p>`,messageId:`<${job.id}@crm.local>`});if(!sent.accepted?.length)throw new Error('Recipient rejected');await pool.query("UPDATE account_mail_outbox SET status='sent',payload=NULL WHERE id=$1",[job.id]);}

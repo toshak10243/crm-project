@@ -1,10 +1,11 @@
+import {leadBilling,type BillingLead} from '../../lib/lead-billing';
 import DocumentTemplatePicker, {type DocumentTemplate} from '../../components/finance/DocumentTemplatePicker';
 import {can} from '../../lib/permissions';
 import DocumentAssignment from '../../components/finance/DocumentAssignment';
 import {useAuthStore} from '../../store/auth.store';
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { CrmLayout } from '../../components/layout/CrmLayout';
 import api from '../../lib/api';
@@ -92,6 +93,12 @@ const QuotationsPage: React.FC = () => {
   const roleUser=useAuthStore(state=>state.user);const owner=can(roleUser,'quotations.delete');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [params,setParams]=useSearchParams();
+  const contextId=params.get('leadId') || '';
+  const consumedLead=useRef('');
+  const [leadSearch,setLeadSearch]=useState('');
+  const [sendEmail,setSendEmail]=useState(true);
+  const {data:contextLead}=useQuery<BillingLead>({queryKey:['finance-context-lead',contextId],enabled:!!contextId&&can(roleUser,'leads.view'),queryFn:async()=>(await api.get('/leads/'+contextId)).data.data});
 
   // Mode: 'list' (Table & metrics view) or 'form' (Dedicated full-screen form view matching user screenshots)
   const [viewMode, setViewMode] = useState<'list' | 'form'>('list');
@@ -168,27 +175,35 @@ const QuotationsPage: React.FC = () => {
   // 2. Fetch Leads for Dropdown Selection
   const { data: leadsData } = useQuery({
     enabled:can(roleUser,'leads.view'),
-    queryKey: ['finance-leads-dropdown'],
+    queryKey: ['finance-leads-dropdown',leadSearch],
     queryFn: async () => {
-      const res = await api.get('/leads?limit=100');
+      const res = await api.get('/leads?limit=100&search='+encodeURIComponent(leadSearch));
       return res.data?.data?.records || res.data?.data?.leads || [];
     },
     staleTime: 60 * 1000,
   });
 
-  const leadsList = leadsData || [];
+  const leadsList:BillingLead[] = contextLead && !(leadsData || []).some((lead:BillingLead)=>lead.id===contextLead.id) ? [contextLead,...(leadsData || [])] : (leadsData || []);
 
   // When a lead is selected in form, auto-fill client details
   const handleSelectLead = (leadId: string) => {
     setSelectedLeadId(leadId);
     const lead = leadsList.find((l: any) => l.id === leadId);
     if (lead) {
-      setFormClientName(lead.name || '');
-      setFormClientEmail(lead.email || '');
-      setFormClientPhone(lead.phone || '');
-      setFormClientAddress(lead.address || (lead.city ? `${lead.city}, Rajasthan` : ''));
+      const billing=leadBilling(lead);
+      setFormClientName(billing.name);setFormClientEmail(billing.email);setFormClientPhone(billing.phone);setFormClientAddress(billing.address);
+      setFormClientGstin(billing.gstin);setFormPlaceOfSupply(billing.state || quoteCompany?.state || '');
     }
   };
+
+  useEffect(()=>{
+    if(!contextLead || consumedLead.current===contextLead.id)return;
+    consumedLead.current=contextLead.id;
+    const billing=leadBilling(contextLead);
+    setSelectedLeadId(contextLead.id);setFormClientName(billing.name);setFormClientEmail(billing.email);setFormClientPhone(billing.phone);setFormClientAddress(billing.address);
+    setFormClientGstin(billing.gstin);setFormPlaceOfSupply(billing.state);setViewMode('form');
+    setParams(current=>{const next=new URLSearchParams(current);next.delete('leadId');return next;},{replace:true});
+  },[contextLead,setParams]);
 
   // Copy from Previous Quotation Handler
   const handleCopyFromPrevious = (prevQuoteId: string) => {
@@ -316,6 +331,7 @@ const QuotationsPage: React.FC = () => {
 
   // Reset form to blank new state
   const resetForm = () => {
+    setSendEmail(true);
     setDocumentTemplate('classic');
     setEditingQuotationId(null);
     setSelectedLeadId('');
@@ -406,6 +422,7 @@ const QuotationsPage: React.FC = () => {
         items: formItems.map(item=>({...item,tax_pct:formGstApplication==='none'?0:Number(formGstRate)})),
         discount_type: formDiscountType,
         discount_value: formDiscountValue,
+        send_email: sendEmail && !!formClientEmail.trim(),
         document_template: documentTemplate,
         gst_type: formGstApplication,
         gst_rate: formGstRate,
@@ -431,13 +448,7 @@ const QuotationsPage: React.FC = () => {
       Swal.fire({
         icon: 'success',
         title: editingQuotationId ? 'Quotation Updated!' : 'Quotation Saved & Generated!',
-        html: `
-          <div style="font-size: 13px; color: #475569; text-align: left; padding: 6px;">
-            <p><strong>Quotation No:</strong> ${saved?.quote_number}</p>
-            <p><strong>Client:</strong> ${saved?.client_name}</p>
-            <p><strong>Total Value:</strong> ₹${Number(saved?.total_amount).toLocaleString('en-IN')}</p>
-          </div>
-        `,
+        text: `${saved?.quote_number} | ${saved?.client_name} | INR ${Number(saved?.total_amount).toLocaleString('en-IN')}. Email: ${sendEmail && formClientEmail.trim() ? 'Queued for workspace delivery' : 'Not requested; add a client email to send'}`,
         confirmButtonText: 'View Quotation Page',
         confirmButtonColor: '#003884',
         showCancelButton: true,
@@ -660,7 +671,8 @@ const QuotationsPage: React.FC = () => {
               </div>
             </div>
 
-            <DocumentTemplatePicker value={documentTemplate} onChange={setDocumentTemplate}/>
+            <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={sendEmail} onChange={event=>setSendEmail(event.target.checked)}/><span>Email the client after saving (uses the editable client email).<small className="block text-slate-500">Requires workspace SMTP. The email contains a link to view, print or save the selected template as PDF.</small></span></label>
+              <DocumentTemplatePicker value={documentTemplate} onChange={setDocumentTemplate}/>
             {/* SECTION 1: QUOTATION DETAILS (EXACT 3-COLUMN GRID FROM IMAGE 1) */}
             <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xs space-y-4">
               <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
@@ -691,7 +703,8 @@ const QuotationsPage: React.FC = () => {
                     <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                       Client Name *
                     </label>
-                    {leadsList.length > 0 && (
+                    {can(roleUser,'leads.view') && (<div className="min-w-0 flex-1">
+<input aria-label="Search leads by name, email or phone" placeholder="Search leads by name, email or phone" value={leadSearch} onChange={event=>setLeadSearch(event.target.value)} className="mb-2 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"/>
                       <select
                         value={selectedLeadId}
                         onChange={(e) => handleSelectLead(e.target.value)}
@@ -703,7 +716,7 @@ const QuotationsPage: React.FC = () => {
                             {l.name}
                           </option>
                         ))}
-                      </select>
+                      </select></div>
                     )}
                   </div>
                   <input

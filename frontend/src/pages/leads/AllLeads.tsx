@@ -107,6 +107,7 @@ const AllLeadsPage: React.FC = () => {
   // Filters state
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [readyLeadId,setReadyLeadId]=useState<string|null>(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [managerFilter, setManagerFilter] = useState('all');
   const [updatedOn, setUpdatedOn] = useState('');
@@ -571,7 +572,9 @@ const AllLeadsPage: React.FC = () => {
       const res = await api.patch(`/leads/${id}`, payload);
       return res.data;
     },
-    onSuccess: () => {
+    onSuccess: (_result,variables) => {
+      const selectedStatus=statuses.find((status:{id:string;name:string})=>status.id===variables.payload.status_id);
+      if(selectedStatus && /^(won|closed[ _-]?won|converted)$/i.test(selectedStatus.name.trim()))setReadyLeadId(variables.id);
       setEditModalError(null);
       setAlertMessage({ text: 'Lead updated successfully!', type: 'success' });
       setEditingLeadId(null);
@@ -674,6 +677,7 @@ const AllLeadsPage: React.FC = () => {
     <CrmLayout>
       <div className="space-y-5 pb-12">
 
+        {readyLeadId&&<div className="flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm"><span>Lead updated. Create a document with this customer's details:</span>{can(user,'quotations.create')&&<button className="font-semibold text-blue-800" onClick={()=>navigate('/quotations?leadId='+readyLeadId)}>Create quotation</button>}{can(user,'invoices.create')&&<button className="font-semibold text-blue-800" onClick={()=>navigate('/invoices?leadId='+readyLeadId)}>Create invoice</button>}<button className="ml-auto text-slate-500" onClick={()=>setReadyLeadId(null)}>Dismiss</button></div>}
         {/* Success / Error notification */}
         {alertMessage && (
           <div
@@ -1649,6 +1653,10 @@ const AllLeadsPage: React.FC = () => {
               </button>
             </div>
 
+            <div className="mb-4 flex flex-wrap gap-2">
+              {can(user,'quotations.create')&&<button className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white" onClick={()=>navigate('/quotations?leadId='+viewLead.id)}>Create quotation</button>}
+              {can(user,'invoices.create')&&<button className="rounded-lg border border-blue-700 px-3 py-2 text-xs font-semibold text-blue-700" onClick={()=>navigate('/invoices?leadId='+viewLead.id)}>Create invoice</button>}
+            </div>
             <div className="space-y-2.5 text-xs">
               <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-slate-500 font-medium">Customer Name:</span>

@@ -1,3 +1,4 @@
+import {queueDocumentMail} from './document-mail';
 import {permitted} from '../../common/security/role-permissions';
 import { assertAssignment,isOwner,TenantUser } from '../../common/security/access-policy';
 import { ForbiddenException,NotFoundException } from '@nestjs/common';
@@ -37,6 +38,15 @@ export class FinanceController {
     if(!permitted(user,kind+'.assign'))throw new ForbiddenException('Only administrators and managers can reassign documents');
     await this.access(pool,kind as 'quotations'|'invoices',id,user);await assertAssignment(pool,user,target);
     await pool.query(`UPDATE ${kind} SET assigned_to=$1,updated_at=NOW() WHERE id=$2`,[target,id]);return {success:true};
+  }
+  @Post(':kind/:id/email') @UseGuards(JwtGuard)
+  async emailDocument(@CurrentDb()pool:Pool,@CurrentUser()user:TenantUser,@Param('kind')kind:string,@Param('id')id:string){
+    if(kind!=='quotations'&&kind!=='invoices')throw new NotFoundException();
+    if(!permitted(user,kind+'.create'))throw new ForbiddenException('Document sending is not permitted');
+    await this.access(pool,kind,id,user);
+    const document=kind==='quotations'?await this.financeService.getQuotationById(pool,id):await this.financeService.getInvoiceById(pool,id);
+    const data=await queueDocumentMail(pool,kind,document,'share:'+kind+':'+id+':'+document.client_email+':'+new Date(document.updated_at || document.created_at).toISOString());
+    return {data,message:'Email queued. Delivery requires enabled workspace SMTP.'};
   }
   // ==========================================
   // PUBLIC ENDPOINTS (No login required)

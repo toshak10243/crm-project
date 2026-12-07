@@ -1,0 +1,2 @@
+export interface BillingLead {id:string;name?:string;first_name?:string;last_name?:string;email?:string;phone?:string;address?:string;city?:string;state?:string;pincode?:string;gstin?:string;gst_number?:string}
+export function leadBilling(lead:BillingLead){return {name:lead.name || [lead.first_name,lead.last_name].filter(Boolean).join(' '),email:lead.email || '',phone:lead.phone || '',address:[lead.address,lead.city,lead.state,lead.pincode].filter(Boolean).join(', '),gstin:lead.gstin || lead.gst_number || '',state:lead.state || ''};}
