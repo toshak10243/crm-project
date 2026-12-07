@@ -92,9 +92,23 @@ async function main(){
  const salesInvoice=await request('/finance/invoices',agentToken,{method:'POST',body:JSON.stringify({lead_id:leads[1].id,title:'Team invoice',client_name:'Invoice Buyer',items:[{name:'Service',qty:1,rate:50,tax_pct:0}]})});assert(salesInvoice.response.ok,JSON.stringify(salesInvoice.data));
  assert.equal((await request('/finance/invoices/'+salesInvoice.data.data.id,managerToken)).response.status,200);
  assert.equal((await request('/finance/invoices/'+salesInvoice.data.data.id,outsiderToken)).response.status,403);
+ // Lock the requested finance visibility matrix for both document kinds.
+ for(const [kind,teamDocument] of [['quotations',salesQuote.data.data],['invoices',salesInvoice.data.data]]){
+  const own=await request('/finance/'+kind,managerToken,{method:'POST',body:JSON.stringify({title:'Manager own document',client_name:'Manager own buyer',items:[{name:'Service',qty:1,rate:10,tax_pct:0}]})});assert(own.response.ok,JSON.stringify(own.data));
+  const foreign=await request('/finance/'+kind,outsiderToken,{method:'POST',body:JSON.stringify({title:'Other manager document',client_name:'Other manager buyer',items:[{name:'Service',qty:1,rate:20,tax_pct:0}]})});assert(foreign.response.ok,JSON.stringify(foreign.data));
+  const listKey=kind;
+  for(const [token,visible,hidden] of [[ownerToken,[own.data.data.id,teamDocument.id,foreign.data.data.id],[]],[managerToken,[own.data.data.id,teamDocument.id],[foreign.data.data.id]],[agentToken,[teamDocument.id],[own.data.data.id,foreign.data.data.id]]]){
+   const list=await request('/finance/'+kind+'?actorId='+outsider+'&managerId='+outsider,token);assert.equal(list.response.status,200);const ids=list.data.data[listKey].map(row=>row.id);
+   for(const id of visible)assert(ids.includes(id),'Expected assigned document in '+kind);
+   for(const id of hidden){assert(!ids.includes(id),'Foreign document leaked in '+kind);assert.equal((await request('/finance/'+kind+'/'+id,token)).response.status,403);}
+   const metric=kind==='quotations'?'total_quotes':'total_invoices';assert.equal(Number(list.data.data.metrics[metric]),ids.length);
+  }
+ }
+ console.log('PASS: both finance modules enforce Admin all, Manager own plus direct team, Sales own; lists, counts, direct URLs and spoofed scope filters checked');
  assert.equal((await request('/users/'+agent,ownerToken,{method:'PATCH',body:JSON.stringify({managerId:outsider})})).response.status,200);
  assert.equal((await request('/leads/'+leads[1].id,managerToken)).response.status,403);
  assert.equal((await request('/leads/'+leads[1].id,outsiderToken)).response.status,200);
+ for(const [kind,id] of [['quotations',salesQuoteId],['invoices',salesInvoice.data.data.id]]){assert.equal((await request('/finance/'+kind+'/'+id,managerToken)).response.status,403);assert.equal((await request('/finance/'+kind+'/'+id,outsiderToken)).response.status,200);assert.equal((await request('/finance/'+kind+'/'+id,agentToken)).response.status,200);}
  assert.equal((await request('/users/'+agent,ownerToken,{method:'PATCH',body:JSON.stringify({managerId:'bad-id'})})).response.status,400);
  assert.equal((await request('/users/'+agent,ownerToken,{method:'PATCH',body:JSON.stringify({managerId:manager})})).response.status,200);
  const profile=await request('/profile',agentToken);assert.equal(profile.response.status,200);assert.equal(profile.data.data.email,'agent@example.test');
