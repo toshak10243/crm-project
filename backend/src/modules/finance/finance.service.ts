@@ -185,7 +185,28 @@ export class FinanceService {
   }
 
   // 3. Create Quotation
-  async createQuotation(pool: Pool, userId: string, data: any) { return this.transaction(pool, async connection => { const result=await this.createQuotationInTransaction(connection,userId,data); await connection.query('UPDATE quotations SET assigned_to=$1 WHERE id=$2',[data.assigned_to || null,result.id]); return {...result,assigned_to:data.assigned_to || null}; }); }
+  private documentTemplate(value: unknown): string {
+    if (value === undefined) return 'classic';
+    if (value !== 'classic' && value !== 'proposal') throw new BadRequestException('Choose a valid document template');
+    return value;
+  }
+  private invoiceDetails(value: unknown): Record<string, string> {
+    if (value === undefined) return {};
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BadRequestException('Invalid invoice particulars');
+    const allowed = ['invoice_date','reference_no','buyer_order_no','delivery_note','dispatch_doc_no','dispatched_through','terms_of_payment','other_references','destination','terms_of_delivery','client_state'];
+    for (const [key, field] of Object.entries(value)) {
+      if (!allowed.includes(key) || typeof field !== 'string' || field.length > 500) throw new BadRequestException('Invalid invoice particular: ' + key);
+      if (key === 'invoice_date' && field && (!/^\d{4}-\d{2}-\d{2}$/.test(field) || !Number.isFinite(Date.parse(field)) || new Date(field).toISOString().slice(0,10) !== field)) throw new BadRequestException('Invalid invoice date');
+    }
+    return value as Record<string, string>;
+  }
+  async createQuotation(pool: Pool, userId: string, data: any) {
+    const template = this.documentTemplate(data.document_template);
+    return this.transaction(pool, async connection => {
+      const result = await this.createQuotationInTransaction(connection,userId,data);
+      return (await connection.query('UPDATE quotations SET assigned_to=$1,document_template=$2 WHERE id=$3 RETURNING *',[data.assigned_to || null,template,result.id])).rows[0];
+    });
+  }
 
   private async createQuotationInTransaction(
     pool: Pool,
@@ -229,7 +250,7 @@ export class FinanceService {
     const quoteNumber = data.quote_number?.trim() || (await this.generateQuoteNumber(pool));
     const publicToken = await this.publicToken(pool, 'qt');
     const sections = data.sections || [];
-    const placeOfSupply = data.place_of_supply || 'Rajasthan';
+    const placeOfSupply = data.place_of_supply || seller.state || null;
     const clientGstin = data.client_gstin || null;
     const preparedBy = data.prepared_by || seller.companyName;
     const paymentDueDate = data.payment_due_date || null;
@@ -286,6 +307,7 @@ export class FinanceService {
   // 4. Update Quotation
   async updateQuotation(pool: Pool, id: string, data: Partial<any>) {
     const existing = await this.getQuotationById(pool, id);
+    const template = this.documentTemplate(data.document_template ?? existing.document_template);
 
     if (['accepted','converted'].includes(existing.status)) throw new BadRequestException('Accepted or converted quotations cannot be edited');
     const gstType = data.gst_type || existing.gst_type || 'cgst_sgst';
@@ -320,6 +342,7 @@ export class FinanceService {
         payment_due_date = COALESCE($23, payment_due_date),
         payment_method = COALESCE($24, payment_method),
         quotation_date = COALESCE($25, quotation_date),
+        document_template = $27,
         updated_at = NOW()
        WHERE id = $26 AND is_deleted = false
        RETURNING *`,
@@ -350,6 +373,7 @@ export class FinanceService {
         data.payment_method,
         data.quotation_date,
         id,
+        template,
       ]
     );
 
@@ -542,7 +566,7 @@ export class FinanceService {
       ]
     );
 
-    await pool.query('UPDATE invoices SET assigned_to=$1 WHERE id=$2',[quote.assigned_to || null,invRes.rows[0].id]);
+    await pool.query('UPDATE invoices SET assigned_to=$1,document_template=$3,document_details=$4 WHERE id=$2',[quote.assigned_to || null,invRes.rows[0].id,quote.document_template || 'classic',JSON.stringify({reference_no:quote.quote_number,terms_of_payment:quote.payment_method || ''})]);
     await pool.query('UPDATE invoices SET seller_snapshot=$1,client_gstin=$2,place_of_supply=$3,gst_type=$4,gst_rate=$5,terms=$6 WHERE id=$7', [JSON.stringify(quote.seller_snapshot || await this.seller(pool)),quote.client_gstin,quote.place_of_supply,quote.gst_type,quote.gst_rate,quote.terms,invRes.rows[0].id]);
     // Mark quotation status as converted
     await pool.query(
@@ -552,7 +576,7 @@ export class FinanceService {
 
     return {
       message: 'Quotation successfully converted to Invoice!',
-      invoice: invRes.rows[0],
+      invoice: (await pool.query('SELECT * FROM invoices WHERE id=$1',[invRes.rows[0].id])).rows[0],
     };
   }
 
@@ -672,7 +696,14 @@ export class FinanceService {
   }
 
   // 12. Create Direct Invoice
-  async createInvoice(pool: Pool, userId: string, data: any) { return this.transaction(pool, async connection => { const result=await this.createInvoiceInTransaction(connection,userId,data); await connection.query('UPDATE invoices SET assigned_to=$1 WHERE id=$2',[data.assigned_to || null,result.id]); return {...result,assigned_to:data.assigned_to || null}; }); }
+  async createInvoice(pool: Pool, userId: string, data: any) {
+    const template = this.documentTemplate(data.document_template);
+    const details = this.invoiceDetails(data.document_details);
+    return this.transaction(pool, async connection => {
+      const result = await this.createInvoiceInTransaction(connection,userId,data);
+      return (await connection.query('UPDATE invoices SET assigned_to=$1,document_template=$2,document_details=$3 WHERE id=$4 RETURNING *',[data.assigned_to || null,template,JSON.stringify(details),result.id])).rows[0];
+    });
+  }
 
   private async createInvoiceInTransaction(
     pool: Pool,

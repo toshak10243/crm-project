@@ -65,11 +65,15 @@ async function main() {
     console.log('PASS: manager hierarchy, direct sales assignment, outsider denial, change notifications and deduplicated cron email reminders');
 
     const service=new FinanceService({getMasterPool:()=>admin},{getPool:()=>pool});
-    const data={title:'Services',client_name:'Test buyer',items:[{name:'Service',qty:1,rate:1000,tax_pct:18}],discount_amount:100,gst_type:'igst'};
+    const data={title:'Services',client_name:'Test buyer',items:[{name:'Service',qty:1,rate:1000,tax_pct:18}],discount_amount:100,gst_type:'igst',document_template:'proposal',document_details:{invoice_date:'2026-12-07',buyer_order_no:'ORDER-100',dispatched_through:'Courier'}};
     const invoices=await Promise.all(Array.from({length:8},()=>service.createInvoice(pool,user,data)));
     assert.equal(new Set(invoices.map(i=>i.invoice_number)).size,8);
     assert.equal(Number(invoices[0].total_amount),1062);
     console.log('PASS: concurrent invoice numbering and discount-before-tax totals');
+    assert.equal(invoices[0].document_template,'proposal');assert.equal(invoices[0].document_details.buyer_order_no,'ORDER-100');
+    await assert.rejects(()=>service.createInvoice(pool,user,{...data,document_template:'invalid'}));
+    await assert.rejects(()=>service.createInvoice(pool,user,{...data,document_details:{unknown:'rejected'}}));
+    await assert.rejects(()=>service.createInvoice(pool,user,{...data,document_details:{invoice_date:'2026-02-30'}}));
     const invoice=invoices[0];
     await assert.rejects(()=>service.recordInvoicePayment(pool,invoice.id,{amount:-50,payment_mode:'upi',idempotency_key:require('crypto').randomUUID()},user));
     const key=require('crypto').randomUUID();
@@ -80,13 +84,16 @@ async function main() {
     const payments=await Promise.allSettled([500,500].map(amount=>service.recordInvoicePayment(pool,invoice.id,{amount,payment_mode:'upi',idempotency_key:require('crypto').randomUUID()},user)));
     assert.equal(payments.filter(p=>p.status==='fulfilled').length,1);
     console.log('PASS: negative payment rejection, duplicate retry and concurrent balance protection');
-    const quotation=await service.createQuotation(pool,user,{client_name:'Test buyer',items:data.items,gst_type:'igst',discount_type:'percentage',discount_value:10,status:'sent'});
+    const quotation=await service.createQuotation(pool,user,{client_name:'Test buyer',items:data.items,gst_type:'igst',discount_type:'percentage',discount_value:10,status:'sent',document_template:'proposal'});
+    const editedQuote=await service.updateQuotation(pool,quotation.id,{document_template:'classic'});assert.equal(editedQuote.document_template,'classic');
+    await service.updateQuotation(pool,quotation.id,{document_template:'proposal'});
     const conversion=await service.convertQuotationToInvoice(pool,user,quotation.id);
     const stored=(await pool.query('SELECT * FROM invoices WHERE id=$1',[conversion.invoice.id])).rows[0];
+    assert.equal(stored.document_template,'proposal');assert.equal(stored.document_details.reference_no,quotation.quote_number);
     assert.equal(stored.gst_type,'igst');assert.equal(stored.seller_snapshot.companyName,'Validation Company');
     await pool.query("UPDATE settings SET value=jsonb_set(value,'{companyName}','\"Changed Company\"') WHERE key='about_company'");
     assert.equal((await pool.query('SELECT seller_snapshot FROM invoices WHERE id=$1',[stored.id])).rows[0].seller_snapshot.companyName,'Validation Company');
-    console.log('PASS: quotation conversion preserves GST and original seller snapshot');
+    console.log('PASS: document template/details persistence, invalid particulars rejection and quotation conversion preserve template, reference, GST and seller snapshot');
     process.env.INTEGRATION_ENCRYPTION_KEY=require('crypto').randomBytes(32).toString('hex');
     const integrations=new IntegrationsService();
     await integrations.save(pool,'aisensy',{enabled:true,config:{apiKey:'test-secret-only',campaignName:'test-campaign'}});

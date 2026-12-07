@@ -5,3 +5,8 @@ frontend-lint-results.json
 *.log
 
 .local-credentials/
+
+# Local PHP design reference (contains private server configuration)
+/admn.digiinksolutions.com/
+# Generated TypeScript incremental build state
+*.tsbuildinfo

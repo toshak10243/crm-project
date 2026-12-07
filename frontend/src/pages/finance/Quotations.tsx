@@ -1,3 +1,4 @@
+import DocumentTemplatePicker, {type DocumentTemplate} from '../../components/finance/DocumentTemplatePicker';
 import {can} from '../../lib/permissions';
 import DocumentAssignment from '../../components/finance/DocumentAssignment';
 import {useAuthStore} from '../../store/auth.store';
@@ -25,6 +26,7 @@ interface ScopeSection {
 }
 
 interface Quotation {
+  document_template?: DocumentTemplate;
   id: string;
   quote_number: string;
   public_token: string;
@@ -104,6 +106,7 @@ const QuotationsPage: React.FC = () => {
   // ==========================================
   // FORM STATE MATCHING USER SCREENSHOTS
   // ==========================================
+  const [documentTemplate,setDocumentTemplate]=useState<DocumentTemplate>('classic');
   const [formQuoteNumber, setFormQuoteNumber] = useState('');
   const [selectedLeadId, setSelectedLeadId] = useState('');
   const [formClientName, setFormClientName] = useState('');
@@ -114,7 +117,7 @@ const QuotationsPage: React.FC = () => {
     d.setDate(d.getDate() + 15);
     return d.toISOString().split('T')[0];
   });
-  const [formPlaceOfSupply, setFormPlaceOfSupply] = useState('Rajasthan');
+  const [formPlaceOfSupply, setFormPlaceOfSupply] = useState('');
   const [formClientGstin, setFormClientGstin] = useState('');
   const [formClientAddress, setFormClientAddress] = useState('');
   const [formClientEmail, setFormClientEmail] = useState('');
@@ -199,11 +202,12 @@ const QuotationsPage: React.FC = () => {
     if (prev.items && prev.items.length > 0) {
       setFormItems(JSON.parse(JSON.stringify(prev.items)));
     }
+    setDocumentTemplate(prev.document_template || 'classic');
     setFormDiscountType(prev.discount_type || 'fixed');
     setFormDiscountValue(Number(prev.discount_value) || 0);
     setFormGstApplication(prev.gst_type || 'cgst_sgst');
     setFormGstRate(prev.gst_rate !== undefined ? Number(prev.gst_rate) : 18);
-    setFormPlaceOfSupply(prev.place_of_supply || 'Rajasthan');
+    setFormPlaceOfSupply(prev.place_of_supply || quoteCompany?.state || '');
     setFormPreparedBy(prev.prepared_by || roleUser?.name || 'Your team');
     if (prev.payment_due_date) setFormPaymentDueDate(prev.payment_due_date);
     if (prev.payment_method) setFormPaymentMethod(prev.payment_method);
@@ -312,18 +316,17 @@ const QuotationsPage: React.FC = () => {
 
   // Reset form to blank new state
   const resetForm = () => {
+    setDocumentTemplate('classic');
     setEditingQuotationId(null);
     setSelectedLeadId('');
-    const year = new Date().getFullYear();
-    const nextNum = (quotesData?.metrics?.total_quotes || 0) + 1;
-    setFormQuoteNumber(`DIGI-Q-${year}-${String(nextNum).padStart(4, '0')}`);
+    setFormQuoteNumber('');
     setFormClientName('');
     setFormPreparedBy('');
     setFormQuotationDate(new Date().toISOString().split('T')[0]);
     const d = new Date();
     d.setDate(d.getDate() + 15);
     setFormValidUntil(d.toISOString().split('T')[0]);
-    setFormPlaceOfSupply('Rajasthan');
+    setFormPlaceOfSupply(quoteCompany?.state || '');
     setFormClientGstin('');
     setFormClientAddress('');
     setFormClientEmail('');
@@ -349,6 +352,7 @@ const QuotationsPage: React.FC = () => {
 
   // Open Form for Edit
   const handleEdit = (q: Quotation) => {
+    setDocumentTemplate(q.document_template || 'classic');
     setEditingQuotationId(q.id);
     setFormQuoteNumber(q.quote_number || '');
     setSelectedLeadId(q.lead_id || '');
@@ -359,7 +363,7 @@ const QuotationsPage: React.FC = () => {
     setFormClientAddress(q.client_address || '');
     setFormClientGstin(q.client_gstin || '');
     setFormPreparedBy(q.prepared_by || roleUser?.name || 'Your team');
-    setFormPlaceOfSupply(q.place_of_supply || 'Rajasthan');
+    setFormPlaceOfSupply(q.place_of_supply || quoteCompany?.state || '');
     if (q.quotation_date) setFormQuotationDate(q.quotation_date.split('T')[0]);
     if (q.valid_until) setFormValidUntil(q.valid_until.split('T')[0]);
     setFormSections(q.sections && q.sections.length > 0 ? q.sections : []);
@@ -402,6 +406,7 @@ const QuotationsPage: React.FC = () => {
         items: formItems.map(item=>({...item,tax_pct:formGstApplication==='none'?0:Number(formGstRate)})),
         discount_type: formDiscountType,
         discount_value: formDiscountValue,
+        document_template: documentTemplate,
         gst_type: formGstApplication,
         gst_rate: formGstRate,
         payment_due_date: formPaymentDueDate.trim() || undefined,
@@ -655,6 +660,7 @@ const QuotationsPage: React.FC = () => {
               </div>
             </div>
 
+            <DocumentTemplatePicker value={documentTemplate} onChange={setDocumentTemplate}/>
             {/* SECTION 1: QUOTATION DETAILS (EXACT 3-COLUMN GRID FROM IMAGE 1) */}
             <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xs space-y-4">
               <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
@@ -672,9 +678,9 @@ const QuotationsPage: React.FC = () => {
                   </label>
                   <input
                     type="text"
+                    placeholder="Auto-generated when saved"
                     value={formQuoteNumber}
                     onChange={(e) => setFormQuoteNumber(e.target.value)}
-                    placeholder="DIGI-Q-2026-0056"
                     className="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#003884]"
                   />
                 </div>

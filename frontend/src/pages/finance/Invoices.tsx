@@ -1,3 +1,4 @@
+import DocumentTemplatePicker, {type DocumentTemplate} from '../../components/finance/DocumentTemplatePicker';
 import {can} from '../../lib/permissions';
 import DocumentAssignment from '../../components/finance/DocumentAssignment';
 import {useAuthStore} from '../../store/auth.store';
@@ -20,6 +21,8 @@ interface LineItem {
 }
 
 interface Invoice {
+  document_template?: DocumentTemplate;
+  document_details?: Record<string,string>;
   id: string;
   invoice_number: string;
   public_token: string;
@@ -70,6 +73,9 @@ const InvoicesPage: React.FC = () => {
   const [viewingInvoice, setViewingInvoice] = useState<Invoice | null>(null);
   const [paymentModalInvoice, setPaymentModalInvoice] = useState<Invoice | null>(null);
 
+  const [documentTemplate,setDocumentTemplate]=useState<DocumentTemplate>('classic');
+  const [particulars,setParticulars]=useState<Record<string,string>>({invoice_date:new Date().toISOString().slice(0,10)});
+  const [invoiceTerms,setInvoiceTerms]=useState('');
   const [clientGstin,setClientGstin] = useState('');
   const [supply,setSupply] = useState('');
   const [gstType,setGstType] = useState('cgst_sgst');
@@ -200,6 +206,9 @@ const InvoicesPage: React.FC = () => {
 
   // Reset Create Form
   const resetForm = () => {
+    setDocumentTemplate('classic');
+    setParticulars({invoice_date:new Date().toISOString().slice(0,10)});
+    setInvoiceTerms('');
     setClientGstin(''); setSupply(''); setGstType(documentCompany?.gstin ? 'cgst_sgst' : 'none');
     setSelectedLeadId('');
     setFormTitle('Professional services');
@@ -240,6 +249,9 @@ const InvoicesPage: React.FC = () => {
         client_address: formClientAddress.trim() || undefined,
         client_gstin: clientGstin.toUpperCase() || undefined,
         place_of_supply: supply || documentCompany?.state || undefined,
+        document_template: documentTemplate,
+        document_details: particulars,
+        terms: invoiceTerms,
         gst_type: gstType,
         due_date: formDueDate || undefined,
         items: formItems,
@@ -718,6 +730,22 @@ const InvoicesPage: React.FC = () => {
                 <label className="text-xs font-semibold text-slate-600">GST treatment<select value={gstType} onChange={e=>setGstType(e.target.value)} className="mt-1 block w-full border border-slate-300 rounded-lg p-2.5 text-xs"><option value="cgst_sgst">CGST + SGST (intra-state)</option><option value="igst">IGST (inter-state)</option><option value="none">No GST</option></select></label>
               </div>
               {/* Invoice Specifics */}
+              <DocumentTemplatePicker value={documentTemplate} onChange={setDocumentTemplate}/>
+              <section className="rounded-xl border border-slate-200 p-4 space-y-3">
+                <h4 className="text-sm font-bold text-slate-800">Company & bank details</h4>
+                <p className="text-sm font-semibold">{documentCompany?.companyName || 'Complete your company details in Settings'}</p>
+                <p className="text-xs text-slate-500">{[documentCompany?.addressLine1,documentCompany?.city,documentCompany?.state].filter(Boolean).join(', ')}</p>
+                <p className="text-xs text-slate-500">{[documentCompany?.gstin && 'GSTIN: '+documentCompany.gstin,documentCompany?.email,documentCompany?.phone].filter(Boolean).join(' | ')}</p>
+                <p className="text-xs text-slate-500">{[documentCompany?.bankName,documentCompany?.accountHolderName,documentCompany?.accountNumber,documentCompany?.ifscCode].filter(Boolean).join(' | ')}</p>
+                <p className="text-xs text-slate-500">Company and bank details come from Settings and are saved with the issued invoice.</p>
+              </section>
+              <section className="rounded-xl border border-slate-200 p-4 space-y-3">
+                <h4 className="text-sm font-bold text-slate-800">Invoice information & delivery</h4>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{[
+                  ['invoice_date','Invoice date'],['reference_no','Reference number'],['buyer_order_no','Buyer order number'],['delivery_note','Delivery note'],['dispatch_doc_no','Dispatch document number'],['dispatched_through','Dispatched through'],['terms_of_payment','Terms of payment'],['other_references','Other references'],['destination','Destination'],['terms_of_delivery','Terms of delivery'],['client_state','Client state']
+                ].map(([key,label])=><label key={key} className="text-xs font-semibold text-slate-600">{label}<input type={key==='invoice_date'?'date':'text'} maxLength={500} value={particulars[key] || ''} onChange={event=>setParticulars({...particulars,[key]:event.target.value})} className="mt-1 block w-full rounded-lg border border-slate-200 p-2.5 font-normal"/></label>)}</div>
+                <label className="block text-xs font-semibold text-slate-600">Terms & conditions<textarea value={invoiceTerms} onChange={event=>setInvoiceTerms(event.target.value)} rows={3} className="mt-1 block w-full rounded-lg border border-slate-200 p-2.5 font-normal"/></label>
+              </section>
               <div className="space-y-3 pt-2 border-t border-slate-100">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">2. Invoice Particulars</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
